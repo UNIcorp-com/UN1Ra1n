@@ -1,0 +1,76 @@
+name: Build ElleKit
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ellekit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rootless:
+    name: ElleKit rootless package
+    runs-on: macos-13
+    timeout-minutes: 25
+    steps:
+      - name: Checkout pinned ElleKit fork
+        uses: actions/checkout@v4
+        with:
+          repository: dr1408/ellekit
+          ref: main
+          fetch-depth: 0
+          path: ellekit
+
+      - name: Verify Kienho main revision
+        working-directory: ellekit
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=22f4c2d5077ade485a33bcce26d49dc000b0a410
+          parent=8869e0c255364a68f8f9b1d7479f6129b40486c9
+          test "$(git rev-parse HEAD)" = "$expected"
+          git merge-base --is-ancestor "$parent" HEAD
+          git show -s --format='%H %s' HEAD
+
+      - name: Select Xcode 15.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo xcode-select --switch /Applications/Xcode_15.1.app
+          xcodebuild -version
+
+      - name: Install ldid
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew install ldid-procursus
+          command -v ldid
+
+      - name: Build rootless release package
+        working-directory: ellekit
+        shell: bash
+        run: |
+          set -euo pipefail
+          make RELEASE=1 deb-ios-rootless
+
+      - name: Verify package and record hashes
+        working-directory: ellekit
+        shell: bash
+        run: |
+          set -euo pipefail
+          deb=(packages/ellekit_*_iphoneos-arm64.deb)
+          test -f "$deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb" | grep -E 'libellekit|libinjector|loader'
+          shasum -a 256 "$deb" | tee ellekit-rootless.sha256
+
+      - name: Upload ElleKit package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ellekit-rootless-22f4c2d
+          path: |
+            ellekit/packages/*.deb
+            ellekit/ellekit-rootless.sha256
