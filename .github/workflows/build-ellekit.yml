@@ -18,7 +18,7 @@ concurrency:
 jobs:
   rootless:
     name: ElleKit rootless package
-    runs-on: macos-13
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - name: Checkout ElleKit fork
@@ -37,11 +37,10 @@ jobs:
           git merge-base --is-ancestor 1017a0d09606ea49ba8bc4d6cccc530d372e640e HEAD
           git show -s --format='%H %s' HEAD
 
-      - name: Select Xcode 15.1
+      - name: Check Xcode version
         shell: bash
         run: |
           set -euo pipefail
-          sudo xcode-select --switch /Applications/Xcode_15.1.app
           xcodebuild -version
 
       - name: Install ldid
