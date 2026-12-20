@@ -1,10 +1,111 @@
-name: Build Liquid (Gl)ass for XR - temporarily disabled
+name: Build Liquid (Gl)ass for XR
 
 on:
   workflow_dispatch:
+    inputs:
+      liquidass_ref:
+        description: dr1408/liquidass branch, tag, or full 40-character commit SHA
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-liquidass-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  disabled:
-    runs-on: ubuntu-latest
+  build:
+    name: Build rootless Liquid (Gl)ass package
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      THEOS: ${{ github.workspace }}/theos
+      THEOS_PACKAGE_SCHEME: rootless
     steps:
-      - run: echo temporarily-disabled-to-clear-stale-run
+      - name: Check out Liquid (Gl)ass fork
+        uses: actions/checkout@v4
+        with:
+          repository: dr1408/liquidass
+          ref: ${{ inputs.liquidass_ref }}
+          path: liquidass
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Record exact source revision
+        id: source
+        working-directory: liquidass
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
+          echo "Building dr1408/liquidass@$sha"
+
+      - name: Install build dependencies
+        run: |
+          brew install ldid make dpkg
+          echo "$(brew --prefix make)/libexec/gnubin" >> "$GITHUB_PATH"
+
+      - name: Check out Theos
+        uses: actions/checkout@v4
+        with:
+          repository: roothide/theos
+          path: theos
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Cache iOS SDKs
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: theos/sdks
+          key: liquidass-theos-sdks-16.5
+
+      - name: Download iOS SDKs
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 3 -o sdks.zip https://github.com/theos/sdks/archive/master.zip
+          unzip -q sdks.zip
+          mkdir -p theos/sdks
+          mv sdks-master/*.sdk theos/sdks/
+
+      - name: Install AltList build framework
+        run: |
+          curl -fL --retry 3 -o altlist.deb \
+            https://opa334.github.io/debs/com.opa334.altlist_1.0.11_iphoneos-arm64.deb
+          echo '5835a6b0eacd5d99d272b3f74a744b28b1c4c16ada03aade36d0a636bca5e1f0  altlist.deb' | shasum -a 256 -c -
+          test "$(dpkg-deb -f altlist.deb Package)" = com.opa334.altlist
+          test "$(dpkg-deb -f altlist.deb Architecture)" = iphoneos-arm64
+          dpkg-deb -x altlist.deb altlist-files
+          framework=altlist-files/var/jb/Library/Frameworks/AltList.framework
+          test -f "$framework/Headers/ATLApplicationListMultiSelectionController.h"
+          test -f "$framework/AltList"
+          mkdir -p "$THEOS/lib/iphone/rootless"
+          cp -R "$framework" "$THEOS/lib/iphone/rootless/AltList.framework"
+          test -f "$THEOS/lib/iphone/rootless/AltList.framework/Headers/ATLApplicationListMultiSelectionController.h"
+
+      - name: Build rootless package
+        working-directory: liquidass
+        run: |
+          make clean
+          make package ARCHS="arm64 arm64e" TARGET="iphone:clang:16.5:14.0" FINALPACKAGE=1
+
+      - name: Verify package and print hashes
+        working-directory: liquidass
+        run: |
+          shopt -s nullglob
+          debs=(packages/*.deb)
+          test "${#debs[@]}" -eq 1
+          deb="${debs[0]}"
+          test "$(dpkg-deb -f "$deb" Package)" = dylv.liquidass
+          test "$(dpkg-deb -f "$deb" Architecture)" = iphoneos-arm64
+          dpkg-deb -c "$deb" | grep -F 'LiquidAssPrefs.bundle/LiquidAssPrefs'
+          echo "Source commit: ${{ steps.source.outputs.commit }}"
+          sha256sum "$deb"
+
+      - name: Upload rootless package
+        uses: actions/upload-artifact@v4
+        with:
+          name: liquidass-rootless-${{ github.run_id }}
+          path: liquidass/packages/*.deb
+          if-no-files-found: error
