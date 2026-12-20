@@ -2,6 +2,11 @@ name: Build ElleKit
 
 on:
   workflow_dispatch:
+    inputs:
+      ellekit_ref:
+        description: dr1408/ellekit branch, tag, or commit to build
+        required: true
+        default: main
 
 permissions:
   contents: read
@@ -16,23 +21,20 @@ jobs:
     runs-on: macos-13
     timeout-minutes: 25
     steps:
-      - name: Checkout pinned ElleKit fork
+      - name: Checkout ElleKit fork
         uses: actions/checkout@v4
         with:
           repository: dr1408/ellekit
-          ref: main
+          ref: ${{ inputs.ellekit_ref }}
           fetch-depth: 0
           path: ellekit
 
-      - name: Verify Kienho main revision
+      - name: Verify upstream ancestry and record revision
         working-directory: ellekit
         shell: bash
         run: |
           set -euo pipefail
-          expected=22f4c2d5077ade485a33bcce26d49dc000b0a410
-          parent=8869e0c255364a68f8f9b1d7479f6129b40486c9
-          test "$(git rev-parse HEAD)" = "$expected"
-          git merge-base --is-ancestor "$parent" HEAD
+          git merge-base --is-ancestor 1017a0d09606ea49ba8bc4d6cccc530d372e640e HEAD
           git show -s --format='%H %s' HEAD
 
       - name: Select Xcode 15.1
@@ -70,7 +72,7 @@ jobs:
       - name: Upload ElleKit package
         uses: actions/upload-artifact@v4
         with:
-          name: ellekit-rootless-22f4c2d
+          name: ellekit-rootless-${{ github.run_id }}
           path: |
             ellekit/packages/*.deb
             ellekit/ellekit-rootless.sha256
