@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       ellekit_ref:
-        description: dr1408/ellekit branch, tag, or commit to build
+        description: dr1408/ellekit branch, tag, or full 40-character commit SHA
         required: true
         default: main
 
@@ -43,12 +43,13 @@ jobs:
           set -euo pipefail
           xcodebuild -version
 
-      - name: Install ldid
+      - name: Install packaging dependencies
         shell: bash
         run: |
           set -euo pipefail
-          brew install ldid-procursus
+          brew install ldid-procursus dpkg
           command -v ldid
+          command -v dpkg-deb
 
       - name: Build rootless release package
         working-directory: ellekit

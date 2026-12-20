@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       liquidass_ref:
-        description: dr1408/liquidass branch, tag, or commit to build
+        description: dr1408/liquidass branch, tag, or full 40-character commit SHA
         required: true
         default: main
 
