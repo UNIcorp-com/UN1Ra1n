@@ -416,6 +416,15 @@ PATCHES: tuple[Patch, ...] = (
     # map bit-9 rejection. Both unconditional branches keep the stock targets.
     Patch("kernel.codesign.vm-map-protect.keep-execute", "codesign-runtime", 0x00F1C214, 0x54000141, 0x1400000A, "Always skip vm_map_protect's execute downgrade"),
     Patch("kernel.codesign.vm-map-protect.bit9", "codesign-runtime", 0x00F1C254, 0x364FFBA8, 0x17FFFFDD, "Always take vm_map_protect's permitted bit-9 path"),
+    # ElleKit requests VM_PROT_COPY when making a permanent shared-cache
+    # executable page private.  vm_map_remap's permanent-executable guard
+    # otherwise rejects that path with KERN_PROTECTION_FAILURE before the
+    # requested protection can be applied.  This is the exact XR 22H390
+    # tbnz w9,#0 branch at VA 0xfffffff007f20b48 (file offset 0x00F1CB48).
+    # Keep the stock destination at 0xfffffff007f20b28, but take it
+    # unconditionally so the existing max-protection handling adds write for
+    # the private copy instead of returning protection failure.
+    Patch("kernel.codesign.vm-map-remap.permanent-exec-prot-copy", "codesign-runtime", 0x00F1CB48, 0x3707FF09, 0x17FFFFF8, "Allow VM_PROT_COPY on permanent executable mappings"),
 
     Patch("kernel.panic.root-snapshot", "panic", 0x02F200E0, 0x37280CC8, NOP, "Bypass root snapshot panic guard"),
     Patch("kernel.panic.broken-root-seal", "panic", 0x02E85C18, 0x37700160, NOP, "Bypass broken root seal panic guard"),
@@ -511,8 +520,8 @@ def resolve(source: Path) -> tuple[bytearray, list[dict[str, object]]]:
         )
 
     selected: tuple[Patch | BlobPatch, ...] = (*PATCHES, *BLOB_PATCHES)
-    if len(selected) != 143:
-        raise SystemExit(f"[!] internal patch inventory mismatch: expected 143, got {len(selected)}")
+    if len(selected) != 144:
+        raise SystemExit(f"[!] internal patch inventory mismatch: expected 144, got {len(selected)}")
 
     # Validate the complete selected plan before mutating the in-memory image.
     seen: set[int] = set()
