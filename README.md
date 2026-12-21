@@ -8,7 +8,7 @@ Tethered jailbreak for **iPhone XR (iPhone11,8 / n841ap)** on **iOS 18.7.12
 (22H390)**. The phone must be booted through the host after a reboot.
 
 <p align="center">
-  <img src="images/IMG_20261026_201057_934.jpg" alt="iPhone XR running XRa1n beside a Kali NetHunter phone connected over SSH" width="560">
+  <img src="images/un1ra1n-dashboard.png" alt="UN1Ra1n native macOS SwiftUI app" width="760">
 </p>
 
 ## Status
@@ -80,6 +80,14 @@ live console):
 ./tools/build-gui-macos.sh
 open XRa1n.app
 ```
+
+<p align="center">
+  <img src="images/un1ra1n-wizard.png" alt="Step-by-step install wizard" width="49%">
+  <img src="images/un1ra1n-utilities.png" alt="Direct IPA installer and device tools" width="49%">
+</p>
+<p align="center">
+  <img src="images/un1ra1n-dfu.png" alt="Interactive DFU countdown assistant" width="520">
+</p>
 
 Additional macOS helpers included in this fork:
 - `activation/backup_activation_mnt2.py` — read-only `/mnt2` activation backup over pre-restore SSHRD
