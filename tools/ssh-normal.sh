@@ -1,64 +1,62 @@
 #!/usr/bin/env bash
-# Open key-only root SSH to the normally booted XR through usbmuxd.
+# Open key-only root SSH to the normally booted XR over USB (macOS native usbmuxd or Linux).
 
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 KEY=${XRA1N_SSH_KEY:-"$HOME/.ssh/xra1n-xr"}
 PORT=${XRA1N_SSH_PORT:-2222}
+OS_NAME=$(uname -s)
 
 die() {
     printf '[!] %s\n' "$*" >&2
     exit 1
 }
 
-HOST_DIR=${XRA1N_TOOLS_DIR:-"$ROOT/tools/host/linux-aarch64"}
-if [[ -d "$HOST_DIR" ]]; then
-    python3 "$ROOT/host_tools.py" --check >/dev/null || die "host-tool bundle verification failed"
-    HOST_DIR=$(cd "$HOST_DIR" && pwd)
-    IPROXY="$HOST_DIR/iproxy"
-    USBMUXD="$HOST_DIR/usbmuxd"
-    IDEVICE_ID="$HOST_DIR/idevice_id"
-    IDEVICEPAIR="$HOST_DIR/idevicepair"
-elif [[ -n ${XRA1N_TOOLS_DIR:-} ]]; then
-    die "XRA1N_TOOLS_DIR does not exist: $HOST_DIR"
-else
-    IPROXY=$(command -v iproxy) || die "missing iproxy"
-    USBMUXD=$(command -v usbmuxd) || die "missing usbmuxd"
-    IDEVICE_ID=$(command -v idevice_id) || die "missing idevice_id"
-    IDEVICEPAIR=$(command -v idevicepair) || die "missing idevicepair"
-fi
+python3 "$ROOT/host_tools.py" --check >/dev/null || die "host-tool verification failed"
+
+IPROXY=$(python3 "$ROOT/host_tools.py" --which iproxy) || die "missing iproxy"
+IDEVICE_ID=$(python3 "$ROOT/host_tools.py" --which idevice_id) || die "missing idevice_id"
+IDEVICEPAIR=$(python3 "$ROOT/host_tools.py" --which idevicepair) || die "missing idevicepair"
 
 [[ -f "$KEY" ]] || die "missing client key: $KEY (run the SSHRD installer first or set XRA1N_SSH_KEY)"
-[[ -x "$IPROXY" && -x "$USBMUXD" ]] || die "missing bundled iproxy/usbmuxd"
+[[ -x "$IPROXY" && -x "$IDEVICE_ID" && -x "$IDEVICEPAIR" ]] || die "missing executable USB tools"
 
-# Remove stale readers/proxies, then give this session a fresh usbmuxd.
-pkill -9 idevicesyslog >/dev/null 2>&1 || true
-pkill -9 iproxy >/dev/null 2>&1 || true
-pkill -9 usbmuxd >/dev/null 2>&1 || true
-sleep 1
+# Remove stale user-owned readers/proxies only.
+pkill -x idevicesyslog >/dev/null 2>&1 || true
+pkill -x iproxy >/dev/null 2>&1 || true
 
-"$USBMUXD" -pf >/tmp/xra1n-usbmuxd-normal.log 2>&1 &
-USBMUXD_PID=$!
-sleep 2
+USBMUXD_PID=""
+if [[ "$OS_NAME" == "Darwin" ]]; then
+    # macOS owns /var/run/usbmuxd via com.apple.usbmuxd; never kill or spawn it.
+    [[ -S /var/run/usbmuxd ]] || die "macOS native usbmuxd socket missing: /var/run/usbmuxd"
+else
+    USBMUXD=$(python3 "$ROOT/host_tools.py" --which usbmuxd) || die "missing usbmuxd"
+    pkill -9 usbmuxd >/dev/null 2>&1 || true
+    sleep 1
+    "$USBMUXD" -pf >/tmp/xra1n-usbmuxd-normal.log 2>&1 &
+    USBMUXD_PID=$!
+    sleep 2
+fi
 
-UDID=$("$IDEVICE_ID" -l 2>/dev/null | head -1 || true)
+UDID=$("$IDEVICE_ID" -l 2>/dev/null | head -n 1 || true)
 [[ -n "$UDID" ]] || die "no normally booted iPhone visible to usbmuxd"
 printf '[+] device: %s\n' "$UDID"
 
-if ! "$IDEVICEPAIR" validate; then
-    "$IDEVICEPAIR" pair || die "pairing failed; unlock the phone and tap Trust"
+if ! "$IDEVICEPAIR" -u "$UDID" validate >/dev/null 2>&1; then
+    "$IDEVICEPAIR" -u "$UDID" pair || die "pairing failed; unlock the phone and tap Trust"
 fi
 
 "$IPROXY" -u "$UDID" "$PORT:22" >/tmp/xra1n-iproxy-normal.log 2>&1 &
 IPROXY_PID=$!
 cleanup() {
     kill "$IPROXY_PID" >/dev/null 2>&1 || true
-    # Keep the fresh usbmuxd alive for subsequent idevice commands.
-    disown "$USBMUXD_PID" >/dev/null 2>&1 || true
+    if [[ -n "$USBMUXD_PID" ]]; then
+        disown "$USBMUXD_PID" >/dev/null 2>&1 || true
+    fi
 }
 trap cleanup EXIT INT TERM
-sleep 2
+sleep 1
 kill -0 "$IPROXY_PID" 2>/dev/null || \
     die "iproxy exited; inspect /tmp/xra1n-iproxy-normal.log"
 
@@ -77,6 +75,10 @@ SSH_OPTIONS=(
     -o Ciphers=+aes128-ctr
     -p "$PORT"
 )
+
+if [[ -n ${XRA1N_REVERSE_PROXY:-} ]]; then
+    SSH_OPTIONS+=(-R "$XRA1N_REVERSE_PROXY")
+fi
 
 if (( $# )); then
     ssh -T "${SSH_OPTIONS[@]}" root@localhost "$@"

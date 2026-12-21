@@ -118,14 +118,14 @@ def main() -> None:
     parser.add_argument("--ibss", type=Path,
                         default=ROOT / "work/restore/iBSS.restore.raw.patched")
     parser.add_argument("--idevicerestore", type=Path,
-                        default=host_tool("idevicerestore"))
+                        default=None)
     parser.add_argument("--usbliter8ctl", type=Path,
-                        default=host_tool("usbliter8ctl"))
+                        default=None)
     parser.add_argument("--profile-id", default="iphone11,8-n841ap-22H390")
     parser.add_argument("--expected-ecid", required=True,
                         help="ECID pinned by the runner before the iBSS handoff")
     parser.add_argument("--ca-bundle", type=Path,
-                        default=ca_bundle())
+                        default=None)
     parser.add_argument("--recovery-timeout", type=float, default=30)
     parser.add_argument("--irecovery", default="irecovery")
     parser.add_argument("--skip-pico-boot", action="store_true",
@@ -142,10 +142,12 @@ def main() -> None:
     if not source.exists():
         raise RuntimeError(f"restore source does not exist: {source}")
     ibss = None if args.restore_only else require_file(args.ibss, "patched restore iBSS")
-    idevicerestore = require_file(args.idevicerestore, "idevicerestore")
-    usbliter8ctl = None if args.restore_only else require_file(args.usbliter8ctl, "usbliter8ctl")
+    idevicerestore = require_file(args.idevicerestore or host_tool("idevicerestore"), "idevicerestore")
+    usbliter8ctl = None if args.restore_only else require_file(
+        args.usbliter8ctl or host_tool("usbliter8ctl"), "usbliter8ctl"
+    )
     proxy_script = require_file(LITER8_SCRIPTS / "tss_proxy.py", "Liter8 TSS proxy")
-    ca_path = require_file(args.ca_bundle, "Apple TSS CA bundle")
+    ca_path = require_file(args.ca_bundle or ca_bundle(), "Apple TSS CA bundle")
     verify_tss_tls(ca_path)
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")

@@ -1,4 +1,8 @@
-# XRa1n
+# UN1Ra1n
+
+macOS Apple Silicon fork of [dr1408/XRa1n](https://github.com/dr1408/XRa1n) with
+a native SwiftUI desktop app (`XRa1n.app`), offline finalization, and direct
+USB `.ipa` signing/installation.
 
 Tethered jailbreak for **iPhone XR (iPhone11,8 / n841ap)** on **iOS 18.7.12
 (22H390)**. The phone must be booted through the host after a reboot.
@@ -52,14 +56,41 @@ usbliter8 firmware. Use it to put the XR into pwned DFU before each tethered
 boot stage. **DCSD serial capture is optional**; it requires a separate serial
 setup, such as the Pico B4 Ultra used during development.
 
-XRa1n was built and tested on **Kali NetHunter Linux ARM64**. The bundled
-Linux/aarch64 host tools came from the RBIS environment used for testing. They
-are not binaries for macOS or x86-64 Linux. Another host needs compatible
-builds of the tools and shared libraries, followed by validation of the boot
-and restore workflow. Liter8 builds its pinned
-[`idevicerestore`](https://github.com/Xplo8E/Liter8/blob/main/setup.sh) from
-the official [libimobiledevice source](https://github.com/libimobiledevice/idevicerestore/commit/60192e97f87d1bbab5c493684e0a245b0966363f);
-it is not a Liter8-specific fork. See [host tools](tools/host/README.md).
+XRa1n was originally built on Kali NetHunter Linux ARM64 and has been ported to
+run natively on **macOS (Apple Silicon / Intel)**. On macOS, build and verify
+the native Mach-O tool bundle (`img4` with Apple `libcompression` `0x891` +
+`CommonCrypto`, pinned `idevicerestore` `60192e97` with `deviceinterfaced.c`,
+and `usbliter8ctl`):
+
+```sh
+brew install libimobiledevice libirecovery libusbmuxd libplist libtatsu libzip libusb sshpass zstd pkg-config
+pip3 install pyusb
+./tools/setup-macos.sh
+python3 host_tools.py --check
+```
+
+### Native macOS GUI (`XRa1n.app`)
+
+Build and launch the native SwiftUI macOS application (live IOKit USB monitor,
+guided 6-step install wizard, interactive DFU countdown timer, one-click
+tethered boot & `lhook` runtime toggle, drag-and-drop `.ipa` installer, and
+live console):
+
+```sh
+./tools/build-gui-macos.sh
+open XRa1n.app
+```
+
+Additional macOS helpers included in this fork:
+- `activation/backup_activation_mnt2.py` — read-only `/mnt2` activation backup over pre-restore SSHRD
+- `tools/xra1n-finalize-offline.py` — VPN-free offline finalization using official GitHub releases (`Sileo`, static `ldid`, `libkrw0-dummy`)
+- `tools/install-ipa.py` — local `ldid -Cadhoc` signing + single-session USB `.ipa` install
+- `tools/xra1n-tweaks.sh` — normal-boot `lhookctl` enable + daemon reload (`installd`, App Store, `nehelper`, `SpringBoard`) and TrollStore Lite install
+
+macOS uses Apple's native `/var/run/usbmuxd` LaunchDaemon (never killed or
+respawned), IOKit USB enumeration (`ioreg`), BSD `ps` process checks, and
+callout serial paths (`/dev/cu.usbmodem*` / `/dev/cu.usbserial*`). See
+[host tools](tools/host/README.md).
 
 Provide your own **stock 22H390 iPhone XR IPSW**. From the repository root,
 create `work/cfw/` and extract the IPSW directly into it (not into a nested
@@ -118,9 +149,11 @@ python3 -u run_sshrd_boot.py --boot --serial
 python3 -u run_normal_boot.py --boot --serial
 ```
 
-`--serial` adds `serial=3` to the iBoot boot arguments and requires the logger
-to open `/dev/ttyACM0`; the default omits `serial=3` and never starts that
-logger. Both modes retain the other boot arguments. Serial mode can detect
+`--serial` adds `serial=3` to the iBoot boot arguments and opens the DCSD
+serial port (on macOS: auto-detected `/dev/cu.usbmodem*` or
+`/dev/cu.usbserial*`, overridable via `--serial-device` or
+`XRA1N_SERIAL_DEVICE`; on Linux: `/dev/ttyACM0`); the default omits `serial=3`
+and never starts that logger. Both modes retain the other boot arguments. Serial mode can detect
 kernel panics in its log; without it, `bootx` only confirms image transfer, so
 confirm the resulting device or SSH state. The no-serial path passed offline
 patch and orchestration checks; the recorded hardware boots used serial.

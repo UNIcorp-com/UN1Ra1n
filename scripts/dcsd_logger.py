@@ -7,9 +7,16 @@ import argparse
 import os
 import select
 import signal
+import sys
 import termios
 import time
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from host_platform import resolve_serial_device  # noqa: E402
 
 
 running = True
@@ -35,11 +42,17 @@ def configure(fd: int) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--device", type=Path, default=Path("/dev/ttyACM0"))
+    parser.add_argument(
+        "--device",
+        type=Path,
+        default=None,
+        help="serial device path (macOS default: auto-detect /dev/cu.usbmodem* or XRA1N_SERIAL_DEVICE)",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--ready-file", type=Path, required=True)
     parser.add_argument("--parent-pid", type=int, help="exit when the owning boot command exits")
     args = parser.parse_args()
+    device = resolve_serial_device(args.device)
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.ready_file.unlink(missing_ok=True)
@@ -61,14 +74,17 @@ def main() -> None:
             while running and owner_alive():
                 fd = None
                 try:
-                    fd = os.open(args.device, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+                    fd = os.open(device, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
                     configure(fd)
                     args.ready_file.write_text(f"{os.getpid()}\n")
                     while running and owner_alive():
                         readable, _, _ = select.select([fd], [], [], 1)
                         if not readable:
                             continue
-                        chunk = os.read(fd, 65536)
+                        try:
+                            chunk = os.read(fd, 65536)
+                        except BlockingIOError:
+                            continue
                         if not chunk:
                             raise OSError("DCSD device closed")
                         output.write(chunk)

@@ -2,10 +2,13 @@ from pathlib import Path
 import sys
 import hashlib
 
-ROOT = Path('/Project-Cascadia/XRa1n')
+ROOT = Path(__file__).resolve().parents[1]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
+from host_tools import configure as configure_host_tools
 import install_sshrd_userland as m
+
+configure_host_tools()
 
 # Users must back up their own device records and place the copies beside this
 # script.  Do not ship or infer device-specific activation material.

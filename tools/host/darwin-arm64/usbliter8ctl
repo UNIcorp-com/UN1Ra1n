@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""USBLiter8 pwned DFU control utility (macOS libusb backend-aware)."""
+
+from __future__ import annotations
+
+import argparse
+import ctypes.util
+import os
+import sys
+from pathlib import Path
+
+import usb.backend.libusb1
+import usb.core
+
+
+APPLE_VID = 0x05AC
+DFU_PID = 0x1227
+DFU_DNLOAD = 1
+DFU_ABORT = 4
+CUSTOM_DEMOTE = 7
+CUSTOM_BOOT = 8
+TRANSFER_SIZE = 0x800
+
+MACOS_LIBUSB_CANDIDATES = (
+    "/opt/homebrew/lib/libusb-1.0.dylib",
+    "/opt/homebrew/opt/libusb/lib/libusb-1.0.dylib",
+    "/usr/local/lib/libusb-1.0.dylib",
+    "/usr/local/opt/libusb/lib/libusb-1.0.dylib",
+    "/opt/local/lib/libusb-1.0.dylib",
+)
+
+
+def _select_backend():
+    override = os.environ.get("XRA1N_LIBUSB")
+    if override and Path(override).is_file():
+        return usb.backend.libusb1.get_backend(find_library=lambda _name: override)
+    if sys.platform == "darwin":
+        for candidate in MACOS_LIBUSB_CANDIDATES:
+            if Path(candidate).is_file():
+                backend = usb.backend.libusb1.get_backend(find_library=lambda _name, p=candidate: p)
+                if backend is not None:
+                    return backend
+    found = ctypes.util.find_library("usb-1.0")
+    if found:
+        return usb.backend.libusb1.get_backend(find_library=lambda _name: found)
+    return usb.backend.libusb1.get_backend()
+
+
+def open_device():
+    backend = _select_backend()
+    if backend is None:
+        raise RuntimeError(
+            "libusb-1.0 backend unavailable; on macOS install via: brew install libusb"
+        )
+    dev = usb.core.find(idVendor=APPLE_VID, idProduct=DFU_PID, backend=backend)
+    if dev is None:
+        raise RuntimeError("no Apple DFU device (05ac:1227) found")
+    srnm = dev.serial_number or ""
+    if "PWND:[" not in srnm:
+        raise RuntimeError("this is not a Pwned DFU device")
+    return dev
+
+
+def download(dev, buf: bytes) -> None:
+    offset = 0
+    left = len(buf)
+    while left:
+        curr_len = min(TRANSFER_SIZE, left)
+        dev.ctrl_transfer(0x21, DFU_DNLOAD, 0, 0, buf[offset:offset + curr_len], 1000)
+        offset += curr_len
+        left -= curr_len
+        print(f"\rsent - 0x{offset:x}", end="", flush=True)
+    print()
+    dev.ctrl_transfer(0x21, DFU_DNLOAD, 0, 0, None, 1000)
+
+
+def do_boot(args: argparse.Namespace) -> None:
+    iboot = args.iboot.read_bytes()
+    dev = open_device()
+    download(dev, iboot)
+    dev.ctrl_transfer(0x21, CUSTOM_BOOT, 0, 0, None, 100)
+    try:
+        dev.ctrl_transfer(0x21, DFU_ABORT, 0, 0, None, 100)
+    except usb.core.USBError:
+        # The device may re-enumerate immediately after CUSTOM_BOOT.
+        pass
+
+
+def do_demote(_args: argparse.Namespace) -> None:
+    dev = open_device()
+    dev.ctrl_transfer(0x21, CUSTOM_DEMOTE, 0, 0, None, 100)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Love is Control")
+    subparsers = parser.add_subparsers()
+
+    boot_parser = subparsers.add_parser("boot", help="boot raw iBoot")
+    boot_parser.set_defaults(func=do_boot)
+    boot_parser.add_argument("iboot", type=Path)
+
+    demote_parser = subparsers.add_parser("demote", help="demote production mode")
+    demote_parser.set_defaults(func=do_demote)
+
+    args = parser.parse_args()
+    if not hasattr(args, "func"):
+        parser.print_help()
+        raise SystemExit(1)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

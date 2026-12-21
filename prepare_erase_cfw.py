@@ -104,7 +104,7 @@ def save_pristine(items: dict) -> None:
     """Save only the small changed components, never another full IPSW tree."""
     for name in ("iBSS", "iBEC", "DeviceTree", "KernelCache", "RestoreRamDisk"):
         source = component(items, name)
-        relative = source.relative_to(CFW)
+        relative = source.relative_to(CFW.resolve())
         saved = PRISTINE / relative
         expected = items[name]["Digest"]
         if saved.is_file():
@@ -283,7 +283,7 @@ def apply(ibec_container: str = "plain", serial: bool = False) -> None:
                     known.add(previous_ibec_sha)
             if current not in known:
                 raise RuntimeError(f"unknown existing CFW {name}; refusing replacement: {target}")
-            records[name] = {"path": str(target.relative_to(CFW)), "sha256": sha256(source)}
+            records[name] = {"path": str(target.relative_to(CFW.resolve())), "sha256": sha256(source)}
         for name, source in prepared.items():
             target = component(items, name)
             if sha256(target) != records[name]["sha256"]:
@@ -320,7 +320,7 @@ def check(ibec_container: str = "plain", serial: bool = False) -> None:
         raise RuntimeError("CFW preparation record has the wrong component set")
     for name in REPLACEMENTS:
         path = component(items, name)
-        if expected[name] != {"path": str(path.relative_to(CFW)), "sha256": sha256(path)}:
+        if expected[name] != {"path": str(path.relative_to(CFW.resolve())), "sha256": sha256(path)}:
             raise RuntimeError(f"CFW {name} no longer matches the preparation record")
         stock(items, name)
     with tempfile.TemporaryDirectory(prefix="xra1n-ibec-check-") as directory:

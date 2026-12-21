@@ -23,6 +23,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
+import host_platform
 from boot_stage import selected_ticket
 from host_tools import configure as configure_host_tools, tool as host_tool
 
@@ -32,9 +33,6 @@ BUNDLE_ARCHIVE = ROOT / "dist/install-bundle-iphone11.8-22H390.tar.gz"
 BUNDLE_ARCHIVE_SHA256 = "1ec97553664a658366608323c6df28a89b49c9359cb1afa0f451bdc666aa25be"
 ARCHIVE = BUNDLE / "bootstrap/bootstrap_1900.tar.zst"
 ARTIFACTS = BUNDLE / "userland"
-USBMUXD = host_tool("usbmuxd")
-IPROXY = host_tool("iproxy")
-SSHPASS = host_tool("sshpass")
 BOOTSTRAP_SHA256 = "8354c3aa1ecdad8ebc47d9a76dfca6f830a2b757278068bd33b98bf1d638a9cb"
 SETUP_PATH = "/mnt1/Applications/Setup.app/Setup"
 SETUP_PRISTINE_SHA256 = "595a9e839dcdba3dbaa93f74e63627f984ab56537ce6687a1a1c9a633338344d"
@@ -503,9 +501,13 @@ def offline_preflight() -> dict[str, bytes]:
     subprocess.run([sys.executable, str(ROOT / "patch_setup_xr.py"),
                     str(SETUP_SIGNED), "--verify", "--expect-count", "58"],
                    check=True, stdout=subprocess.DEVNULL)
-    for tool in (USBMUXD, IPROXY, SSHPASS):
-        if not tool.is_file():
-            raise RuntimeError(f"missing USB/SSH tool: {tool}")
+    required_tools = ("iproxy", "sshpass", "idevice_id") if host_platform.IS_MACOS else ("usbmuxd", "iproxy", "sshpass")
+    if host_platform.IS_MACOS:
+        host_platform.ensure_usbmuxd_ready()
+    for tool_name in required_tools:
+        tool_path = host_tool(tool_name)
+        if not tool_path.is_file():
+            raise RuntimeError(f"missing USB/SSH tool: {tool_path}")
     print("[+] offline Procursus, pairing, guarded lhook/ElleKit, icon helpers, stock Wi-Fi, PhotoForce, XR tweaks, SSH, Setup, CommCenter, jbboot and Sileo artifacts verified",
           flush=True)
     return patches
@@ -549,44 +551,71 @@ class USBSSH:
         self.proxy_log = None
         self.env = os.environ.copy()
         self.env["SSHPASS"] = "alpine"
+        self.iproxy_bin = host_tool("iproxy")
+        self.sshpass_bin = host_tool("sshpass")
+        self.idevice_id_bin = host_tool("idevice_id")
 
     def start(self) -> None:
         self.log_dir.mkdir(parents=True, exist_ok=True)
-        for name in ("idevicesyslog", "iproxy"):
-            subprocess.run(["pkill", "-x", name], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL)
-        self.usb_log = (self.log_dir / "usbmuxd.log").open("wb")
-        for attempt in range(1, 4):
-            subprocess.run([str(USBMUXD), "--force-exit"], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL)
-            time.sleep(0.5)
-            self.usbmuxd = subprocess.Popen([str(USBMUXD), "-pf"],
-                                             stdout=self.usb_log, stderr=subprocess.STDOUT)
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline and self.usbmuxd.poll() is None:
-                try:
-                    result = subprocess.run(["idevice_id", "-l"], capture_output=True,
-                                            text=True, timeout=3)
-                except subprocess.TimeoutExpired:
-                    continue
-                if result.returncode == 0:
-                    ids = result.stdout.splitlines()
-                    self.device_id = next((value for value in ids if value.startswith("SSHRD_Script")), None)
-                    if self.device_id is not None:
-                        break
-                time.sleep(0.5)
+        host_platform.stop_processes_by_name(("idevicesyslog", "iproxy"))
+        if host_platform.IS_MACOS:
+            host_platform.ensure_usbmuxd_ready()
+            for attempt in range(1, 4):
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    try:
+                        result = subprocess.run([str(self.idevice_id_bin), "-l"], capture_output=True,
+                                                text=True, timeout=3)
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if result.returncode == 0:
+                        ids = result.stdout.splitlines()
+                        self.device_id = next((value for value in ids if value.startswith("SSHRD_Script")), None)
+                        if self.device_id is not None:
+                            break
+                    time.sleep(0.5)
+                if self.device_id is not None:
+                    break
+                print(f"[*] macOS usbmuxd/UDID retry {attempt}/3", flush=True)
             else:
-                if self.usbmuxd.poll() is None:
-                    self.usbmuxd.terminate()
-                    self.usbmuxd.wait(timeout=3)
-                print(f"[*] usbmuxd/UDID retry {attempt}/3", flush=True)
-                continue
-            break
+                raise RuntimeError(
+                    "SSHRD_Script USB device not visible to macOS usbmuxd (/var/run/usbmuxd); "
+                    "check USB connection with ioreg -p IOUSB"
+                )
         else:
-            raise RuntimeError("SSHRD_Script USB device not visible to usbmuxd; check lsusb")
+            usbmuxd_bin = host_tool("usbmuxd")
+            self.usb_log = (self.log_dir / "usbmuxd.log").open("wb")
+            for attempt in range(1, 4):
+                subprocess.run([str(usbmuxd_bin), "--force-exit"], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+                time.sleep(0.5)
+                self.usbmuxd = subprocess.Popen([str(usbmuxd_bin), "-pf"],
+                                                 stdout=self.usb_log, stderr=subprocess.STDOUT)
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and self.usbmuxd.poll() is None:
+                    try:
+                        result = subprocess.run([str(self.idevice_id_bin), "-l"], capture_output=True,
+                                                text=True, timeout=3)
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if result.returncode == 0:
+                        ids = result.stdout.splitlines()
+                        self.device_id = next((value for value in ids if value.startswith("SSHRD_Script")), None)
+                        if self.device_id is not None:
+                            break
+                    time.sleep(0.5)
+                else:
+                    if self.usbmuxd.poll() is None:
+                        self.usbmuxd.terminate()
+                        self.usbmuxd.wait(timeout=3)
+                    print(f"[*] usbmuxd/UDID retry {attempt}/3", flush=True)
+                    continue
+                break
+            else:
+                raise RuntimeError("SSHRD_Script USB device not visible to usbmuxd; check lsusb")
 
         self.proxy_log = (self.log_dir / "iproxy.log").open("wb")
-        self.iproxy = subprocess.Popen([str(IPROXY), "-u", self.device_id, "2222:22"],
+        self.iproxy = subprocess.Popen([str(self.iproxy_bin), "-u", self.device_id, "2222:22"],
                                        stdout=self.proxy_log, stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and self.iproxy.poll() is None:
@@ -600,7 +629,7 @@ class USBSSH:
 
     def call(self, command: str, *, input_data: bytes | None = None,
              timeout: float = 90) -> subprocess.CompletedProcess:
-        argv = [str(SSHPASS), "-e", "ssh", "-F", "/dev/null", "-T",
+        argv = [str(self.sshpass_bin), "-e", "ssh", "-F", "/dev/null", "-T",
                 "-o", "Tunnel=no", "-o", "ConnectTimeout=8",
                 "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=6",
                 "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
@@ -643,7 +672,7 @@ def unpack_bootstrap(directory: Path) -> Path:
     decoder = subprocess.Popen(["zstd", "-dc", str(ARCHIVE)], stdout=subprocess.PIPE)
     try:
         subprocess.run(["tar", "-xf", "-", "-C", str(directory)],
-                       stdin=decoder.stdout, check=True)
+                       stdin=decoder.stdout, env=host_platform.tar_extract_env(), check=True)
     finally:
         assert decoder.stdout is not None
         decoder.stdout.close()
@@ -657,10 +686,10 @@ def unpack_bootstrap(directory: Path) -> Path:
 
 
 def stream_tree(usb: USBSSH, source: Path, destination: str) -> None:
-    tar = subprocess.Popen(["tar", "-C", str(source), "-cpf", "-", "."],
-                           stdout=subprocess.PIPE)
+    tar_cmd, tar_env = host_platform.tar_create_command(source)
+    tar = subprocess.Popen(tar_cmd, stdout=subprocess.PIPE, env=tar_env)
     assert tar.stdout is not None
-    argv = [str(SSHPASS), "-e", "ssh", "-F", "/dev/null", "-T",
+    argv = [str(usb.sshpass_bin), "-e", "ssh", "-F", "/dev/null", "-T",
             "-o", "Tunnel=no", "-o", "ConnectTimeout=8",
             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
             "-o", "LogLevel=ERROR", "-p", "2222", "root@localhost",

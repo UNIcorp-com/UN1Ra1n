@@ -95,7 +95,9 @@ def main() -> None:
     parser.add_argument("--ticket", type=Path,
                         help="erase-restore AP ticket (default: tickets/apticket.im4m); never requests TSS")
     parser.add_argument("--serial", action="store_true",
-                        help="route boot console to DCSD and require /dev/ttyACM0 capture")
+                        help="route boot console to DCSD and require serial capture")
+    parser.add_argument("--serial-device", type=Path, default=None,
+                        help="serial device for --serial (macOS: auto-detect /dev/cu.usbmodem* or XRA1N_SERIAL_DEVICE)")
     args = parser.parse_args()
     configure_host_tools()
     if not KERNEL.is_file():
@@ -116,67 +118,73 @@ def main() -> None:
         raise RuntimeError("normal tethered boot requires USBLiter8-pwned DFU (05ac:1227)")
 
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    serial_process, serial_log = run_restore.start_serial(timestamp) if args.serial else (None, None)
-    if serial_log is not None:
-        print(f"[+] serial capture: {serial_log}", flush=True)
-    subprocess.run([str(host_tool("usbliter8ctl")),
-                    "boot", str(SOURCES / "iBSS.raw.patched")], check=True)
-    wait_for_recovery(30)
-    subprocess.run([sys.executable, str(ROOT / "prepare_normal_bootset.py"),
-                    "--ticket", str(ticket), *(["--serial"] if args.serial else [])], check=True)
-    manifest = validate(ticket, args.serial)
-    if manifest["kernelUSBRestrictedModeRestorePredicate"]:
-        print("[+] kernel includes Liter8 normal-boot USB Restricted Mode policy patch", flush=True)
-
-    log_path = ROOT / "logs/normal" / f"upload-{timestamp}.log"
-    log_path.parent.mkdir(parents=True, exist_ok=True)
-    timing_path = ROOT / "logs/normal" / f"timing-{timestamp}.log"
-    with log_path.open("wb") as log, timing_path.open("w") as timing:
-        for name in ("iBSS.raw", "iBEC.img4", "ANE.img4", "AOP.img4", "AVE.img4",
-                     "DeviceTree.img4", "SEP.img4", "Kernelcache.img4"):
-            mark(timing, f"sha256 {name} {manifest['artifacts'][name]['sha256']}")
-        send("iBEC.img4", "go", log, timing)
-        # iBEC/go re-enumerates USB. A fixed two-second sleep raced this on
-        # the first device test; wait for a responsive recovery command port.
+    serial_process, serial_log = (
+        run_restore.start_serial(timestamp, args.serial_device) if args.serial else (None, None)
+    )
+    try:
+        if serial_log is not None:
+            print(f"[+] serial capture: {serial_log}", flush=True)
+        subprocess.run([str(host_tool("usbliter8ctl")),
+                        "boot", str(SOURCES / "iBSS.raw.patched")], check=True)
         wait_for_recovery(30)
-        # A responsive command port precedes display/firmware readiness. The
-        # manual boot showed the blue restore logo, while the scripted boot
-        # sent RestoreLogo only ~0.19s after go and did not show it.
-        mark(timing, "iBEC.img4 settle-start seconds=2")
-        time.sleep(2)
-        mark(timing, "iBEC.img4 settle-complete")
-        for attempt in range(5):
-            result = subprocess.run(["irecovery", "-c", "bgcolor 0 191 255"],
-                                    stdout=log, stderr=subprocess.STDOUT)
-            if result.returncode == 0:
-                break
-            if attempt == 4:
-                raise RuntimeError("iBEC recovery did not accept bgcolor after re-enumeration")
-            time.sleep(1)
-        for name, command, delay in SEQUENCE:
-            send(name, command, log, timing)
-            if delay:
-                mark(timing, f"{name} pause-start seconds={delay}")
-                time.sleep(delay)
-                mark(timing, f"{name} pause-complete")
-        send("Kernelcache.img4", None, log, timing)
-        # bootx normally drops recovery USB before irecovery sees a reply.
-        result = subprocess.run(["irecovery", "-c", "bootx"], stdout=log,
-                                stderr=subprocess.STDOUT)
-        mark(timing, f"bootx transport-rc={result.returncode}")
-        print(f"[*] bootx transport rc={result.returncode}; "
-              f"inspect {'serial' if args.serial else 'device/USB state'} for boot result", flush=True)
-    if serial_process is not None and serial_process.poll() is not None:
-        raise RuntimeError("DCSD logger exited during normal boot")
-    time.sleep(5)
-    if serial_log is not None:
-        serial_text = serial_log.read_bytes().decode("utf-8", "replace").replace("\x00", "")
-        if "panic(cpu" in serial_text:
-            context = [line for line in serial_text.splitlines() if
-                       "panic(cpu" in line or "sep-firmware.img4" in line]
-            raise RuntimeError(f"normal boot reached a kernel panic: {context[-3:]}\n"
-                               f"serial={serial_log} upload={log_path}")
-    print(f"[+] chain sent; serial={serial_log or 'disabled'} upload={log_path} timing={timing_path}")
+        subprocess.run([sys.executable, str(ROOT / "prepare_normal_bootset.py"),
+                        "--ticket", str(ticket), *(["--serial"] if args.serial else [])], check=True)
+        manifest = validate(ticket, args.serial)
+        if manifest["kernelUSBRestrictedModeRestorePredicate"]:
+            print("[+] kernel includes Liter8 normal-boot USB Restricted Mode policy patch", flush=True)
+
+        log_path = ROOT / "logs/normal" / f"upload-{timestamp}.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        timing_path = ROOT / "logs/normal" / f"timing-{timestamp}.log"
+        with log_path.open("wb") as log, timing_path.open("w") as timing:
+            for name in ("iBSS.raw", "iBEC.img4", "ANE.img4", "AOP.img4", "AVE.img4",
+                         "DeviceTree.img4", "SEP.img4", "Kernelcache.img4"):
+                mark(timing, f"sha256 {name} {manifest['artifacts'][name]['sha256']}")
+            send("iBEC.img4", "go", log, timing)
+            # iBEC/go re-enumerates USB. A fixed two-second sleep raced this on
+            # the first device test; wait for a responsive recovery command port.
+            wait_for_recovery(30)
+            # A responsive command port precedes display/firmware readiness. The
+            # manual boot showed the blue restore logo, while the scripted boot
+            # sent RestoreLogo only ~0.19s after go and did not show it.
+            mark(timing, "iBEC.img4 settle-start seconds=2")
+            time.sleep(2)
+            mark(timing, "iBEC.img4 settle-complete")
+            for attempt in range(5):
+                result = subprocess.run(["irecovery", "-c", "bgcolor 0 191 255"],
+                                        stdout=log, stderr=subprocess.STDOUT)
+                if result.returncode == 0:
+                    break
+                if attempt == 4:
+                    raise RuntimeError("iBEC recovery did not accept bgcolor after re-enumeration")
+                time.sleep(1)
+            for name, command, delay in SEQUENCE:
+                send(name, command, log, timing)
+                if delay:
+                    mark(timing, f"{name} pause-start seconds={delay}")
+                    time.sleep(delay)
+                    mark(timing, f"{name} pause-complete")
+            send("Kernelcache.img4", None, log, timing)
+            # bootx normally drops recovery USB before irecovery sees a reply.
+            result = subprocess.run(["irecovery", "-c", "bootx"], stdout=log,
+                                    stderr=subprocess.STDOUT)
+            mark(timing, f"bootx transport-rc={result.returncode}")
+            print(f"[*] bootx transport rc={result.returncode}; "
+                  f"inspect {'serial' if args.serial else 'device/USB state'} for boot result", flush=True)
+        if serial_process is not None and serial_process.poll() is not None:
+            raise RuntimeError("DCSD logger exited during normal boot")
+        time.sleep(5)
+        if serial_log is not None:
+            serial_text = serial_log.read_bytes().decode("utf-8", "replace").replace("\x00", "")
+            if "panic(cpu" in serial_text:
+                context = [line for line in serial_text.splitlines() if
+                           "panic(cpu" in line or "sep-firmware.img4" in line]
+                raise RuntimeError(f"normal boot reached a kernel panic: {context[-3:]}\n"
+                                   f"serial={serial_log} upload={log_path}")
+        print(f"[+] chain sent; serial={serial_log or 'disabled'} upload={log_path} timing={timing_path}")
+    finally:
+        if serial_process is not None:
+            run_restore.stop_serial(serial_process)
 
 
 if __name__ == "__main__":

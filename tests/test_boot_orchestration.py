@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import boot_stage
+import host_platform
 import prepare_erase_cfw
 import run_restore
 
@@ -32,43 +34,70 @@ class BootStageTests(unittest.TestCase):
                  monotonic=lambda: next(clock), sleep=lambda _: None)):
             self.assertEqual(run_restore.stable_restore_usb(30, stable_for=3), second)
 
-    def test_usbmuxd_restarts_after_restore_os_reenumerates(self) -> None:
+    def test_usbmuxd_rediscovers_after_restore_os_reenumerates(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "logs/restore").mkdir(parents=True)
-            address = "Bus 001 Device 049: ID 05ac:12a8 Apple iPhone"
-            processes = [Mock(), Mock()]
-            for process in processes:
-                process.poll.return_value = None
+            address = "05ac:12a8 loc=0x01100000 addr=4 sess=100 reg=0x10000049"
             clock = itertools.count()
 
-            def command(args, **_kwargs):
-                if args[0] == "lsusb":
-                    return Mock(stdout=address + "\n", returncode=0)
-                if args[0] == "idevice_id":
-                    return Mock(stdout=("" if len(started) == 1 else
-                                        "00008020-000E301E2E9A002E\n"), returncode=0)
-                self.assertEqual(args, ["usbmuxd", "-X"])
-                return Mock(returncode=0)
+            if host_platform.IS_MACOS:
+                calls = 0
 
-            started: list[Mock] = []
-            def start(*_args, **_kwargs):
-                process = processes[len(started)]
-                started.append(process)
-                return process
+                def command(args, **_kwargs):
+                    nonlocal calls
+                    self.assertEqual(args, ["idevice_id", "-l"])
+                    calls += 1
+                    # Return empty during first attempt window, then report the UDID.
+                    return Mock(
+                        stdout=("" if calls <= 9 else "00008020-000E301E2E9A002E\n"),
+                        returncode=0,
+                    )
 
-            with patch.object(run_restore, "ROOT", root), \
-                 patch.object(run_restore, "stable_restore_usb", return_value=address), \
-                 patch.object(run_restore, "restore_usb_address", return_value=address), \
-                 patch.object(run_restore, "time", SimpleNamespace(
-                     monotonic=lambda: next(clock), sleep=lambda _: None)), \
-                 patch.object(run_restore.subprocess, "run", side_effect=command), \
-                 patch.object(run_restore.subprocess, "Popen", side_effect=start):
-                identity, live = run_restore.refresh_usbmuxd(timeout=90)
-            self.assertEqual(identity, "00008020-000E301E2E9A002E")
-            self.assertIs(live, processes[1])
-            processes[0].terminate.assert_called_once()
-            processes[1].terminate.assert_not_called()
+                with patch.object(run_restore, "ROOT", root), \
+                     patch.object(host_platform, "ensure_usbmuxd_ready"), \
+                     patch.object(run_restore, "stable_restore_usb", return_value=address), \
+                     patch.object(run_restore, "restore_usb_address", return_value=address), \
+                     patch.object(run_restore, "time", SimpleNamespace(
+                         monotonic=lambda: next(clock), sleep=lambda _: None)), \
+                     patch.object(run_restore.subprocess, "run", side_effect=command), \
+                     patch.object(run_restore.subprocess, "Popen") as popen:
+                    identity, live = run_restore.refresh_usbmuxd(timeout=90)
+                self.assertEqual(identity, "00008020-000E301E2E9A002E")
+                self.assertIsNone(live)
+                popen.assert_not_called()
+            else:
+                processes = [Mock(), Mock()]
+                for process in processes:
+                    process.poll.return_value = None
+
+                def command(args, **_kwargs):
+                    if args[0] == "lsusb":
+                        return Mock(stdout="Bus 001 Device 049: ID 05ac:12a8 Apple iPhone\n", returncode=0)
+                    if args[0] == "idevice_id":
+                        return Mock(stdout=("" if len(started) == 1 else
+                                            "00008020-000E301E2E9A002E\n"), returncode=0)
+                    self.assertEqual(args, ["usbmuxd", "-X"])
+                    return Mock(returncode=0)
+
+                started: list[Mock] = []
+                def start(*_args, **_kwargs):
+                    process = processes[len(started)]
+                    started.append(process)
+                    return process
+
+                with patch.object(run_restore, "ROOT", root), \
+                     patch.object(run_restore, "stable_restore_usb", return_value=address), \
+                     patch.object(run_restore, "restore_usb_address", return_value=address), \
+                     patch.object(run_restore, "time", SimpleNamespace(
+                         monotonic=lambda: next(clock), sleep=lambda _: None)), \
+                     patch.object(run_restore.subprocess, "run", side_effect=command), \
+                     patch.object(run_restore.subprocess, "Popen", side_effect=start):
+                    identity, live = run_restore.refresh_usbmuxd(timeout=90)
+                self.assertEqual(identity, "00008020-000E301E2E9A002E")
+                self.assertIs(live, processes[1])
+                processes[0].terminate.assert_called_once()
+                processes[1].terminate.assert_not_called()
 
     def test_restore_service_probe_uses_saved_ticket(self) -> None:
         ticket = Path("/tmp/saved-apticket.im4m")
@@ -152,15 +181,39 @@ class BootStageTests(unittest.TestCase):
     def test_restore_ecid_is_pinned_from_dfu_query(self) -> None:
         dfu = ("CPID: 0x8020\nBDID: 0x0c\nECID: 0x000e301e2e9a002e\n"
                "MODE: DFU\nPWND: usbliter8\nPRODUCT: iPhone11,8\nMODEL: n841ap\n")
+        ioreg_dfu = plistlib.dumps({
+            "IORegistryEntryName": "Root",
+            "IORegistryEntryChildren": [{
+                "IORegistryEntryName": "Apple Mobile Device (DFU Mode)",
+                "idVendor": 0x05AC,
+                "idProduct": 0x1227,
+                "locationID": 0x01100000,
+                "USB Address": 1,
+                "sessionID": 42,
+                "IORegistryEntryID": 0x100001227,
+            }],
+        })
+
         def command(args, **_):
-            return Mock(stdout=("Bus 001 Device 001: ID 05ac:1227 Apple\n" if args[0] == "lsusb"
-                                else dfu), stderr="")
-        with patch.object(run_restore.subprocess, "run", side_effect=command):
+            if str(args[0]).endswith("ioreg"):
+                return Mock(stdout=ioreg_dfu, stderr=b"")
+            if args[0] == "lsusb":
+                return Mock(stdout="Bus 001 Device 001: ID 05ac:1227 Apple\n", stderr="")
+            return Mock(stdout=dfu, stderr="")
+
+        with patch.object(host_platform.subprocess, "run", side_effect=command), \
+             patch.object(run_restore.subprocess, "run", side_effect=command):
             self.assertEqual(run_restore.connected_xr_ecid(), "0xe301e2e9a002e")
-        with patch.object(run_restore.subprocess, "run", side_effect=lambda args, **_:
-                          Mock(stdout=("Bus 001 Device 001: ID 05ac:1227 Apple\n"
-                                       if args[0] == "lsusb" else dfu.replace("PWND: usbliter8", "PWND: no")),
-                               stderr="")):
+
+        def unpwned(args, **_):
+            if str(args[0]).endswith("ioreg"):
+                return Mock(stdout=ioreg_dfu, stderr=b"")
+            if args[0] == "lsusb":
+                return Mock(stdout="Bus 001 Device 001: ID 05ac:1227 Apple\n", stderr="")
+            return Mock(stdout=dfu.replace("PWND: usbliter8", "PWND: no"), stderr="")
+
+        with patch.object(host_platform.subprocess, "run", side_effect=unpwned), \
+             patch.object(run_restore.subprocess, "run", side_effect=unpwned):
             with self.assertRaisesRegex(RuntimeError, "not USBLiter8-pwned"):
                 run_restore.connected_xr_ecid()
 

@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import host_platform
 from boot_stage import RESTORE_COMPLETE, require_stage_args, selected_ticket
 from host_tools import ca_bundle, configure as configure_host_tools, tool as host_tool
 from restore_with_ticket import ecid_from_query, wait_for_recovery
@@ -52,12 +53,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     mode.add_argument("--reuse-prepared", action="store_true",
                       help="verify the existing prepared CFW and restore it without patching again")
     parser.add_argument("--idevicerestore", type=Path,
-                        default=host_tool("idevicerestore"),
+                        default=None,
                         help="select an explicitly built idevicerestore for a controlled handoff test")
     parser.add_argument("--ibec-container", choices=("plain", "template"), default="plain",
                         help="use the plain CFW iBEC or the old template-replacement packaging")
     parser.add_argument("--serial", action="store_true",
-                        help="route boot console to DCSD and require /dev/ttyACM0 capture")
+                        help="route boot console to DCSD and require serial capture")
+    parser.add_argument("--serial-device", type=Path, default=None,
+                        help="serial device for --serial (macOS: auto-detect /dev/cu.usbmodem* or XRA1N_SERIAL_DEVICE)")
     return parser.parse_args(argv)
 
 
@@ -68,8 +71,7 @@ def run(command: list[object], **kwargs: object) -> subprocess.CompletedProcess:
 
 
 def usb_has(product: str) -> bool:
-    result = subprocess.run(["lsusb"], capture_output=True, text=True, check=True)
-    return f"05ac:{product}" in result.stdout.lower()
+    return host_platform.usb_has(product)
 
 
 def sha256_file(path: Path) -> str:
@@ -121,17 +123,15 @@ def wait_for_restore_os(timeout: float = 120) -> None:
 
 
 def restore_usb_address() -> str | None:
-    """Return the sole Restore OS USB address, including its enumeration number."""
-    result = subprocess.run(["lsusb"], capture_output=True, text=True, check=True)
-    matches = [line.strip() for line in result.stdout.splitlines()
-               if "05ac:12a8" in line.lower()]
+    """Return the sole Restore OS USB address, including its enumeration identity."""
+    matches = host_platform.apple_usb_addresses("12a8")
     if len(matches) > 1:
         raise RuntimeError("more than one Restore OS USB device is connected")
     return matches[0] if matches else None
 
 
 def stable_restore_usb(deadline: float, stable_for: float = 3) -> str:
-    """Avoid starting usbmuxd on the short-lived first 12a8 enumeration."""
+    """Avoid binding usbmuxd clients on the short-lived first 12a8 enumeration."""
     address = None
     since = time.monotonic()
     while time.monotonic() < deadline:
@@ -145,9 +145,34 @@ def stable_restore_usb(deadline: float, stable_for: float = 3) -> str:
     raise RuntimeError("Restore OS USB address did not stabilize")
 
 
-def refresh_usbmuxd(timeout: float = 90) -> tuple[str, subprocess.Popen]:
-    """Retry discovery after a 12a8 reset instead of leaving a stale mux running."""
+def refresh_usbmuxd(timeout: float = 90) -> tuple[str, subprocess.Popen | None]:
+    """Wait for stable Restore OS discovery via native macOS usbmuxd (or Linux restart)."""
     deadline = time.monotonic() + timeout
+    if host_platform.IS_MACOS:
+        host_platform.ensure_usbmuxd_ready()
+        attempts = 0
+        while time.monotonic() < deadline:
+            address = stable_restore_usb(deadline)
+            attempts += 1
+            attempt_deadline = min(deadline, time.monotonic() + 8)
+            while time.monotonic() < attempt_deadline:
+                if restore_usb_address() != address:
+                    break
+                try:
+                    result = subprocess.run(["idevice_id", "-l"], capture_output=True,
+                                            text=True, timeout=3)
+                except subprocess.TimeoutExpired:
+                    result = None
+                if result is not None:
+                    identities = [line.strip() for line in result.stdout.splitlines()
+                                  if line.strip()]
+                    if result.returncode == 0 and len(identities) == 1:
+                        print(f"[+] macOS usbmuxd found Restore OS on attempt {attempts}", flush=True)
+                        return identities[0], None
+                time.sleep(0.5)
+            print(f"[*] macOS usbmuxd lost Restore OS on attempt {attempts}; rediscovering", flush=True)
+        raise RuntimeError("macOS usbmuxd could not discover stable Restore OS (/var/run/usbmuxd)")
+
     log = ROOT / "logs/restore/usbmuxd-restore.log"
     attempts = 0
     while time.monotonic() < deadline:
@@ -214,8 +239,7 @@ def wait_for_restore_service(ecid: str, idevicerestore: Path, timeout: float = 6
 
 def connected_xr_ecid() -> str:
     """Pin this restore to the single reviewed XR visible before iBSS handoff."""
-    usb = subprocess.run(["lsusb"], capture_output=True, text=True, check=True)
-    targets = re.findall(r"\b05ac:(?:1227|1281)\b", usb.stdout.lower())
+    targets = host_platform.apple_usb_addresses("1227", "1281")
     if len(targets) != 1:
         raise RuntimeError(f"expected exactly one XR in DFU/Recovery, found {len(targets)}")
     query = subprocess.run(["irecovery", "-q"], capture_output=True,
@@ -254,16 +278,7 @@ def clean_runtime() -> None:
 
 def stop_stale_serial_loggers(logger: Path) -> int:
     """Stop prior XRa1n DCSD loggers before opening the serial device again."""
-    victims: set[int] = set()
-    logger_arg = str(logger.resolve()).encode()
-    for proc in Path("/proc").glob("[0-9]*"):
-        try:
-            pid = int(proc.name)
-            argv = (proc / "cmdline").read_bytes().split(b"\0")
-        except (OSError, ValueError):
-            continue
-        if pid != os.getpid() and logger_arg in argv:
-            victims.add(pid)
+    victims = host_platform.find_pids_by_arg(str(logger.resolve()))
     for pid in victims:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -272,7 +287,7 @@ def stop_stale_serial_loggers(logger: Path) -> int:
     deadline = time.monotonic() + 2
     remaining = set(victims)
     while remaining and time.monotonic() < deadline:
-        remaining = {pid for pid in remaining if Path(f"/proc/{pid}").exists()}
+        remaining = {pid for pid in remaining if host_platform.pid_alive(pid)}
         if remaining:
             time.sleep(0.05)
     for pid in remaining:
@@ -285,7 +300,8 @@ def stop_stale_serial_loggers(logger: Path) -> int:
     return len(victims)
 
 
-def start_serial(timestamp: str) -> tuple[subprocess.Popen, Path]:
+def start_serial(timestamp: str, serial_device: Path | None = None) -> tuple[subprocess.Popen, Path]:
+    device = host_platform.resolve_serial_device(serial_device)
     logger = ROOT / "scripts/dcsd_logger.py"
     log = ROOT / "logs/serial" / f"dcsd-{timestamp}.log"
     ready = ROOT / ".run/dcsd-ready.pid"
@@ -293,24 +309,24 @@ def start_serial(timestamp: str) -> tuple[subprocess.Popen, Path]:
     if stopped:
         print(f"[+] stopped {stopped} stale DCSD logger(s)", flush=True)
     process = subprocess.Popen(
-        [sys.executable, "-u", str(logger), "--output", str(log),
+        [sys.executable, "-u", str(logger), "--device", str(device), "--output", str(log),
          "--ready-file", str(ready), "--parent-pid", str(os.getpid())],
         start_new_session=True,
     )
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError("DCSD logger exited before opening /dev/ttyACM0")
+            raise RuntimeError(f"DCSD logger exited before opening {device}")
         if ready.is_file() and ready.read_text().strip() == str(process.pid):
             (ROOT / "logs/serial/dcsd.pid").write_text(f"{process.pid}\n")
             # Normal exit and uncaught exceptions both run this cleanup. The
             # logger also watches its parent for SIGKILL/abrupt termination.
             atexit.register(stop_serial, process)
-            print(f"[+] DCSD verified: PID {process.pid}, {log}", flush=True)
+            print(f"[+] DCSD verified ({device}): PID {process.pid}, {log}", flush=True)
             return process, log
         time.sleep(0.1)
     stop_serial(process)
-    raise RuntimeError("DCSD logger could not open /dev/ttyACM0")
+    raise RuntimeError(f"DCSD logger could not open {device}")
 
 
 def stop_serial(process: subprocess.Popen) -> None:
@@ -350,7 +366,9 @@ def main(argv: list[str] | None = None) -> None:
     if args.prepare_only:
         print("[+] CFW prepared; no device action", flush=True)
         return
-    for path in (args.idevicerestore, CA):
+    idevicerestore = args.idevicerestore or host_tool("idevicerestore")
+    ca_path = CA if CA.is_file() else ca_bundle()
+    for path in (idevicerestore, ca_path):
         if not path.is_file():
             raise RuntimeError(f"restore preflight missing: {path}")
     require_stage_args(ROOT / "work/restore/iBSS.restore.raw.patched", "restore", args.serial)
@@ -359,7 +377,9 @@ def main(argv: list[str] | None = None) -> None:
     ecid = connected_xr_ecid()
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     clean_runtime()
-    serial_process, serial_log = start_serial(timestamp) if args.serial else (None, None)
+    serial_process, serial_log = (
+        start_serial(timestamp, args.serial_device) if args.serial else (None, None)
+    )
     mux_process = None
     try:
         # The reviewed XR iBEC executes but does not deliver the USB remove
@@ -372,7 +392,7 @@ def main(argv: list[str] | None = None) -> None:
                 "or patched recovery (05ac:1281)"
             )
         run([sys.executable, "-u", ROOT / "restore_with_ticket.py", CFW,
-             "--expected-ecid", ecid, "--idevicerestore", args.idevicerestore,
+             "--expected-ecid", ecid, "--idevicerestore", idevicerestore,
              "--ticket-only", *(["--skip-pico-boot"] if usb_has("1281") else [])])
         ticket = selected_ticket(require_complete=False)
         run([sys.executable, ROOT / "prepare_restore_bootset.py", "--ticket", ticket,
@@ -404,11 +424,11 @@ def main(argv: list[str] | None = None) -> None:
         wait_for_restore_os()
         udid, mux_process = refresh_usbmuxd()
         print(f"[+] restore-OS usbmuxd identity: {udid}", flush=True)
-        wait_for_restore_service(ecid, args.idevicerestore)
+        wait_for_restore_service(ecid, idevicerestore)
         if serial_process is not None and serial_process.poll() is not None:
             raise RuntimeError("DCSD logger exited before erase restore")
         run([sys.executable, "-u", ROOT / "restore_with_ticket.py", CFW,
-             "--expected-ecid", ecid, "--idevicerestore", args.idevicerestore,
+             "--expected-ecid", ecid, "--idevicerestore", idevicerestore,
              "--restore-only"])
         ticket = selected_ticket(require_complete=False)
         if serial_process is not None and serial_process.poll() is not None:

@@ -1,47 +1,53 @@
-# Linux/aarch64 host tools
+# Host tools (macOS & Linux)
 
-XRa1n was developed and hardware-tested on Kali NetHunter Linux/aarch64.
-The bundled host tools were collected from the RBIS environment used for
-those tests; they are not portable binaries for macOS or x86-64 Linux.
+## macOS (Darwin arm64 / x86_64)
 
-The checked release bundle lives in `tools/host/linux-aarch64/`. The restore,
-SSHRD, normal-boot and SSHRD installer scripts select it relative to this
-checkout, so `/picotool` is not required. Run the offline integrity check:
+XRa1n runs natively on macOS using Apple's built-in `com.apple.usbmuxd` daemon
+(`/var/run/usbmuxd`), IOKit USB enumeration (`ioreg -p IOUSB -l -w 0 -a`),
+callout serial devices (`/dev/cu.usbmodem*` / `/dev/cu.usbserial*`), and a
+native Mach-O bundle in `tools/host/darwin-<arch>/`.
+
+### Prerequisites (Homebrew + Python)
 
 ```sh
-python3 host_tools.py --check
-(cd tools/host/linux-aarch64 && sha256sum -c SHA256SUMS)
+brew install libimobiledevice libirecovery libusbmuxd libplist libtatsu libzip libusb sshpass zstd pkg-config
+pip3 install pyusb
 ```
 
-`XRA1N_TOOLS_DIR=/absolute/path/to/linux-aarch64` relocates the *same pinned*
-bundle. The override is hash-checked; it is not a way to bypass reviewed tool
-versions. If neither the bundled directory nor an override exists, normal
-system `PATH` resolution remains available for development. The Apple TSS CA
-bundle is selected from the same directory; the old `.run/` path is a
-development-only fallback.
+### Build and verify the native macOS bundle
 
-The bundle contains `usbliter8ctl`, `img4`, the tested custom
-`idevicerestore`, `irecovery`, `iproxy`, `usbmuxd`, `sshpass`, `idevice_id`, and
-`idevicepair`; `lib/libirecovery-1.0.so.5` is the SONAME link required by the
-custom `idevicerestore`. The CA PEM is data, not an executable. PyUSB is
-required for `usbliter8ctl`. This is an **aarch64 Linux** build; the remaining
-shared-library dependencies come from the host distribution. The four
-`tools/lib/` files are legacy build outputs; only the pinned libirecovery
-library is required by the current restore executable.
+```sh
+./tools/setup-macos.sh
+python3 host_tools.py --check
+(cd "tools/host/darwin-$(uname -m)" && shasum -a 256 -c SHA256SUMS)
+```
 
-On a different host, provide compatible builds of the host executables and
-their shared libraries, including `idevicerestore` and `libirecovery`; rebuilding
-only `idevicerestore` is not enough when the host architecture or ABI differs.
-The pinned `idevicerestore` source revision is
-[`60192e97`](https://github.com/libimobiledevice/idevicerestore/commit/60192e97f87d1bbab5c493684e0a245b0966363f)
-from libimobiledevice, not a Liter8-specific source fork. Liter8 pins that
-same revision as its `vendor/idevicerestore` Git submodule and builds it in
-[`setup.sh`](https://github.com/Xplo8E/Liter8/blob/main/setup.sh) against
-host-installed libraries. Liter8's macOS build is not a drop-in replacement
-for this Linux/aarch64 bundle. The current tool
-resolver checks pinned hashes, so alternative builds also require updating
-the tool manifest and validating the restore flow on that host.
+`tools/setup-macos.sh` builds and stages:
 
-The scripts still expect ordinary host programs such as Python 3, `lsusb`,
-`ssh`, `ssh-keygen`, `zstd`, and `tar`. `tools/ssh-normal.sh` uses the same
-bundle resolution and validates it before starting usbmuxd.
+- `img4` — `xerub/img4lib` compiled with macOS `CommonCrypto` and Apple's
+  `/usr/lib/libcompression.dylib` (`0x891` iBoot-compatible LZFSE).
+- `idevicerestore` — pinned upstream commit
+  [`60192e97`](https://github.com/libimobiledevice/idevicerestore/commit/60192e97f87d1bbab5c493684e0a245b0966363f)
+  (`tools/idevicerestore.commit`) with macOS `deviceinterfaced.c` support
+  linked against Homebrew's libimobiledevice stack.
+- `usbliter8ctl` — PyUSB DFU control utility with explicit Homebrew
+  `libusb-1.0.dylib` lookup.
+- `apple-tss-ca-bundle.pem` — pinned Apple TSS Root CA bundle.
+- `SHA256SUMS` — integrity manifest verified by `host_tools.py --check`.
+
+Homebrew-provided tools (`irecovery`, `iproxy`, `idevice_id`, `idevicepair`,
+`sshpass`, `zstd`) are resolved automatically from `PATH` / `/opt/homebrew/bin`
+/ `/usr/local/bin` and verified non-ELF on macOS.
+
+Apple's native `usbmuxd` daemon owns `/var/run/usbmuxd` under SIP; XRa1n never
+kills or spawns a standalone `usbmuxd` process on macOS. If a Homebrew library
+upgrade changes a dylib SONAME, re-run `./tools/setup-macos.sh` to rebuild
+`idevicerestore` cleanly.
+
+`XRA1N_TOOLS_DIR=/absolute/path/to/darwin-arm64` relocates the hash-checked
+bundle.
+
+## Linux/aarch64 (upstream)
+
+The original Kali NetHunter Linux/aarch64 bundle remains under
+`tools/host/linux-aarch64/` and is selected automatically when running on Linux.

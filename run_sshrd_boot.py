@@ -57,11 +57,30 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Build/boot SSHRD with a saved ticket; no TSS capture or erase")
     parser.add_argument("--ticket", type=Path, default=DEFAULT_TICKET)
     parser.add_argument("--boot", action="store_true")
+    parser.add_argument("--pre-restore", action="store_true",
+                        help="allow booting SSHRD before erase restore (skip tickets/restore-complete.json check)")
+    parser.add_argument("--capture-ticket-only", action="store_true",
+                        help="non-destructively capture tickets/apticket.im4m for pre-restore SSHRD backup, then exit")
     parser.add_argument("--serial", action="store_true",
-                        help="route boot console to DCSD and require /dev/ttyACM0 capture")
+                        help="route boot console to DCSD and require serial capture")
+    parser.add_argument("--serial-device", type=Path, default=None,
+                        help="serial device for --serial (macOS: auto-detect /dev/cu.usbmodem* or XRA1N_SERIAL_DEVICE)")
     args = parser.parse_args()
     configure_host_tools()
-    ticket = selected_ticket(args.ticket)
+    if args.capture_ticket_only:
+        if args.boot:
+            raise RuntimeError("run --capture-ticket-only first, then return to pwned DFU and run --boot --pre-restore")
+        ibss = ROOT / "work/restore/iBSS.restore.raw.patched"
+        if not (ROOT / "work/cfw/BuildManifest.plist").is_file() or not ibss.is_file():
+            raise RuntimeError("run 'python3 run_restore.py --prepare-only' before capturing a ticket")
+        ecid = run_restore.connected_xr_ecid()
+        run(sys.executable, "-u", ROOT / "restore_with_ticket.py", ROOT / "work/cfw",
+            "--expected-ecid", ecid, "--idevicerestore", host_tool("idevicerestore"),
+            "--ticket-only", *(["--skip-pico-boot"] if run_restore.usb_has("1281") else []))
+        print("[+] ticket captured without erase; return to pwned DFU and run: "
+              "python3 -u run_sshrd_boot.py --boot --pre-restore", flush=True)
+        return
+    ticket = selected_ticket(args.ticket, require_complete=not args.pre_restore)
     ticket_bytes = ticket.read_bytes()
     ticket_hash = hashlib.sha384(ticket_bytes).hexdigest().upper()
     print(f"[+] erase-restore ticket SHA-384: {ticket_hash}", flush=True)
@@ -78,32 +97,38 @@ def main() -> None:
     if not run_restore.usb_has("1227"):
         raise RuntimeError("boot requires USBLiter8-pwned DFU (05ac:1227)")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    serial_process, serial_log = run_restore.start_serial(timestamp) if args.serial else (None, None)
+    serial_process, serial_log = (
+        run_restore.start_serial(timestamp, args.serial_device) if args.serial else (None, None)
+    )
     upload_log = ROOT / "logs/restore" / f"sshrd-upload-{timestamp}.log"
     upload_log.parent.mkdir(parents=True, exist_ok=True)
-    with upload_log.open("wb") as log:
-        run(host_tool("usbliter8ctl"), "boot",
-            BOOTSET / "iBSS.raw", log=log)
-        wait_for_recovery(30)
-        run("irecovery", "-f", BOOTSET / "iBEC.img4", log=log)
-        run("irecovery", "-c", "go", log=log)
-        wait_for_recovery(30)
-        for name, command, delay in SEQUENCE:
-            send(name, command, log)
-            if delay:
-                time.sleep(delay)
-        send("Kernelcache.img4", None, log)
-        result = subprocess.run(["irecovery", "-c", "bootx"],
-                                stdout=log, stderr=subprocess.STDOUT)
-        print(f"[*] bootx transport rc={result.returncode}", flush=True)
-    if serial_process is not None and serial_process.poll() is not None:
-        raise RuntimeError("DCSD logger exited during SSHRD boot")
-    time.sleep(8)
-    if serial_log is not None:
-        serial = serial_log.read_bytes().decode("utf-8", "replace").replace("\0", "")
-        if "panic(cpu" in serial:
-            raise RuntimeError(f"kernel panic in {serial_log}")
-    print(f"[+] SSHRD chain sent; serial={serial_log or 'disabled'} upload={upload_log}", flush=True)
+    try:
+        with upload_log.open("wb") as log:
+            run(host_tool("usbliter8ctl"), "boot",
+                BOOTSET / "iBSS.raw", log=log)
+            wait_for_recovery(30)
+            run("irecovery", "-f", BOOTSET / "iBEC.img4", log=log)
+            run("irecovery", "-c", "go", log=log)
+            wait_for_recovery(30)
+            for name, command, delay in SEQUENCE:
+                send(name, command, log)
+                if delay:
+                    time.sleep(delay)
+            send("Kernelcache.img4", None, log)
+            result = subprocess.run(["irecovery", "-c", "bootx"],
+                                    stdout=log, stderr=subprocess.STDOUT)
+            print(f"[*] bootx transport rc={result.returncode}", flush=True)
+        if serial_process is not None and serial_process.poll() is not None:
+            raise RuntimeError("DCSD logger exited during SSHRD boot")
+        time.sleep(8)
+        if serial_log is not None:
+            serial = serial_log.read_bytes().decode("utf-8", "replace").replace("\0", "")
+            if "panic(cpu" in serial:
+                raise RuntimeError(f"kernel panic in {serial_log}")
+        print(f"[+] SSHRD chain sent; serial={serial_log or 'disabled'} upload={upload_log}", flush=True)
+    finally:
+        if serial_process is not None:
+            run_restore.stop_serial(serial_process)
 
 
 if __name__ == "__main__":

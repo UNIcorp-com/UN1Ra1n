@@ -6,6 +6,8 @@
 /install-bundle/iphone11,8-22H374/
 /install-bundle/iphone11,8-22H390/
 /dist/
+/XRa1n.app/
+.DS_Store
 /userland-output-22H374/
 /RestoreRamDisk.*.im4p
 /kernelcache.patched-*.im4p
@@ -33,6 +35,7 @@
 /checksums.txt.sha1
 
 # External checkouts and Python test/build caches.
+/.setup-cache/
 /liter8/
 /Liter8/
 /usbliter8-fun/
@@ -43,6 +46,7 @@ __pycache__/
 # Activation restore: only the generic helper inputs are publishable.
 /activation/*
 !/activation/README.md
+!/activation/backup_activation_mnt2.py
 !/activation/restore_activation_mnt2.py
 !/activation/disabled.plist
 !/activation/com.apple.purplebuddy.plist
