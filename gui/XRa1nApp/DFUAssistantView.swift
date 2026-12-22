@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DFUAssistantView: View {
     @ObservedObject var monitor: DeviceMonitor
+    @Binding var language: AppLanguage
     @Environment(\.dismiss) private var dismiss
 
     enum Phase: Int {
@@ -32,11 +33,12 @@ struct DFUAssistantView: View {
                     .frame(width: 38, height: 38)
                     .background(XR.mint.opacity(0.09), in: RoundedRectangle(cornerRadius: 11))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Вход в DFU").font(XR.sans(20, .semibold))
+                    Text(language[.enterDFU]).font(XR.sans(20, .semibold))
                     Text("iPhone XR").font(XR.sans(12, .medium)).foregroundStyle(XR.secondary)
                 }
                 Spacer()
-                DeviceBadge(mode: monitor.deviceMode)
+                DeviceBadge(mode: monitor.deviceMode, language: language)
+                LanguageSwitcher(language: $language)
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 19)
@@ -45,12 +47,12 @@ struct DFUAssistantView: View {
             HStack(spacing: 20) {
                 phoneSchematic
                 VStack(alignment: .leading, spacing: 7) {
-                    stepRow(.ready, title: "Подготовка",
-                            detail: "Коротко нажмите «Громкость +», затем «Громкость −» и запустите таймер.")
-                    stepRow(.holdBoth, title: "Боковая и «Громкость −»",
-                            detail: "Удерживайте обе кнопки до конца отсчёта. Экран погаснет.", duration: bothDuration)
-                    stepRow(.holdVolDown, title: "Только «Громкость −»",
-                            detail: "Отпустите боковую кнопку и удерживайте «Громкость −» до обнаружения DFU.",
+                    stepRow(.ready, title: language[.prepare],
+                            detail: language[.prepareDetail])
+                    stepRow(.holdBoth, title: language[.bothButtons],
+                            detail: language[.bothButtonsDetail], duration: bothDuration)
+                    stepRow(.holdVolDown, title: language[.volumeDown],
+                            detail: language[.volumeDownDetail],
                             duration: volDownDuration)
                 }
             }
@@ -100,7 +102,7 @@ struct DFUAssistantView: View {
                 } else {
                     CountdownDial(remaining: running ? remaining : bothDuration + volDownDuration,
                                   duration: phase == .holdBoth ? bothDuration : volDownDuration,
-                                  running: running, tint: tint)
+                                  running: running, tint: tint, language: language)
                         .id(phase)
                 }
             }
@@ -132,8 +134,9 @@ struct DFUAssistantView: View {
                         .foregroundStyle(active ? XR.text : XR.secondary)
                     Spacer(minLength: 4)
                     if let duration {
-                        Text("\(duration) с").font(XR.mono(12, .medium))
+                        Text("\(duration) \(language[.seconds])").font(XR.mono(12, .medium))
                             .foregroundStyle(active ? tint : XR.muted)
+                            .fixedSize()
                     }
                 }
                 Text(detail)
@@ -159,16 +162,16 @@ struct DFUAssistantView: View {
                 .foregroundStyle(phase == .ready ? XR.amber : tint)
                 .frame(width: 24)
             if running {
-                message(phase == .holdBoth ? "Удерживайте обе кнопки" : "Отпустите боковую. Держите «Громкость −»",
-                        detail: "Экран iPhone должен оставаться чёрным.")
+                message(language[phase == .holdBoth ? .holdBoth : .releaseSide],
+                        detail: language[.blackScreen])
             } else if phase == .detected {
                 if monitor.deviceMode.isPwnedDFU {
-                    message("Pwned DFU готов", detail: "Закройте окно, чтобы перейти к загрузке или восстановлению.")
+                    message(language[.pwnedDetected], detail: language[.closeToContinue])
                 } else {
-                    message("DFU обнаружен · 05ac:1227", detail: "Если используется RP2350 USBLiter8, дождитесь Pwned DFU.")
+                    message(language[.dfuDetected], detail: language[.waitForPwned])
                 }
             } else {
-                Text("На Mac с Apple Silicon используйте USB-A → Lightning через хаб, переходник или RP2350. При прямом подключении USB-C → Lightning вход в DFU может прерваться.")
+                Text(language[.cableNote])
                     .font(XR.sans(12))
                     .foregroundStyle(XR.secondary)
                     .lineSpacing(2)
@@ -189,7 +192,7 @@ struct DFUAssistantView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Button("Закрыть") {
+            Button(language[.close]) {
                 stopTimer()
                 dismiss()
             }
@@ -198,12 +201,12 @@ struct DFUAssistantView: View {
             Spacer()
             if running {
                 Button { resetTimer() } label: {
-                    Label("Сбросить", systemImage: "arrow.counterclockwise")
+                    Label(language[.reset], systemImage: "arrow.counterclockwise")
                 }
                 .buttonStyle(ControlStyle())
             } else {
                 Button { startSequence() } label: {
-                    Label(phase == .detected ? "Повторить таймер" : "Старт таймера", systemImage: "play.fill")
+                    Label(language[phase == .detected ? .repeatTimer : .startTimer], systemImage: "play.fill")
                 }
                 .buttonStyle(ControlStyle(.primary))
                 .keyboardShortcut(.defaultAction)
@@ -254,6 +257,7 @@ private struct CountdownDial: View {
     let duration: Int
     let running: Bool
     let tint: Color
+    let language: AppLanguage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var arc: CGFloat = 1
 
@@ -273,13 +277,13 @@ private struct CountdownDial: View {
                 Text(String(format: "%02d", remaining))
                     .font(XR.mono(27, .semibold))
                     .foregroundStyle(XR.text)
-                Text("сек").font(XR.sans(11, .medium)).foregroundStyle(XR.secondary)
+                Text(language[.seconds]).font(XR.sans(11, .medium)).foregroundStyle(XR.secondary)
             }
         }
         .frame(width: 75, height: 75)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Таймер")
-        .accessibilityValue("\(remaining) с")
+        .accessibilityLabel(language[.timer])
+        .accessibilityValue("\(remaining) \(language[.seconds])")
         .onAppear {
             guard running && !reduceMotion else { return }
             // The ring interpolates between ticks. Only the original timer changes phase.

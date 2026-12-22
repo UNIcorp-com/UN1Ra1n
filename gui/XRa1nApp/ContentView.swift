@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct ContentView: View {
     @ObservedObject var monitor: DeviceMonitor
     @ObservedObject var runner: ProcessRunner
+    @AppStorage(AppLanguage.storageKey) private var language = AppLanguage.systemDefault
 
     @ViewState private var selectedTab: AppTab = .dashboard
     @ViewState private var showDFUAssistant: Bool = false
@@ -47,31 +48,32 @@ struct ContentView: View {
                 .id(selectedTab)
                 .scrollBounceBehavior(.basedOnSize)
             }
-            ConsoleDrawer(runner: runner, expanded: $showConsole)
+            ConsoleDrawer(runner: runner, expanded: $showConsole, language: language)
         }
         .font(XR.sans(13))
         .foregroundStyle(XR.text)
         .background(XR.canvas.ignoresSafeArea())
         .ignoresSafeArea(.container, edges: .top)
         .sheet(isPresented: $showDFUAssistant) {
-            DFUAssistantView(monitor: monitor)
+            DFUAssistantView(monitor: monitor, language: $language)
         }
-        .alert("Запустить Erase Restore?", isPresented: $confirmEraseRestore) {
-            Button("Отмена", role: .cancel) {}
-            Button("Стереть и прошить", role: .destructive) {
+        .alert(language[.confirmErase], isPresented: $confirmEraseRestore) {
+            Button(language[.cancel], role: .cancel) {}
+            Button(language[.eraseAndRestore], role: .destructive) {
                 runEraseRestore(reusePrepared: false)
             }
         } message: {
-            Text("Полностью сотрёт данные на iPhone XR и установит iOS 18.7.12 (22H390) с сохранением AP-тикета. Убедись, что бэкап активации сделан и телефон в Pwned DFU.")
+            Text(language[.eraseWarning])
         }
-        .alert("Erase Restore (--reuse-prepared)?", isPresented: $confirmReuseRestore) {
-            Button("Отмена", role: .cancel) {}
-            Button("Стереть и прошить", role: .destructive) {
+        .alert(language[.confirmReuse], isPresented: $confirmReuseRestore) {
+            Button(language[.cancel], role: .cancel) {}
+            Button(language[.eraseAndRestore], role: .destructive) {
                 runEraseRestore(reusePrepared: true)
             }
         } message: {
-            Text("Использует уже подготовленный work/cfw без повторного патчинга и выполнит полное стирание устройства.")
+            Text(language[.reuseWarning])
         }
+        .environment(\.locale, Locale(identifier: language.rawValue))
         .onChange(of: runner.isRunning) { _, running in
             monitor.isPaused = running
             if !running {
@@ -84,15 +86,23 @@ struct ContentView: View {
 
     private var header: some View {
         VStack(spacing: 0) {
-            ZStack {
+            HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Ra1nMark().frame(width: 24, height: 24)
                     Text("XRa1n").font(XR.sans(19, .bold)).tracking(-0.65)
-                    Spacer()
+                }
+                .fixedSize()
+                .padding(.leading, 94) // Native window controls
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                navigationStrip
+
+                HStack(spacing: 6) {
                     Button { showDeviceInfo.toggle() } label: {
                         HStack(spacing: 5) {
-                            DeviceBadge(mode: monitor.deviceMode)
+                            DeviceBadge(mode: monitor.deviceMode, language: language)
                             Image(systemName: "chevron.down").font(XR.sans(9, .semibold))
+                                .accessibilityHidden(true)
                         }
                     }
                     .buttonStyle(ControlStyle(.quiet, compact: true))
@@ -102,7 +112,7 @@ struct ContentView: View {
                     }
                     VerticalRule()
                     HStack(spacing: 2) {
-                        SymbolButton("DFU-таймер", icon: "timer") { showDFUAssistant = true }
+                        SymbolButton(language[.dfuTimer], icon: "timer") { showDFUAssistant = true }
                         Button {
                             refreshTurns += 1
                             monitor.refreshNow()
@@ -115,14 +125,15 @@ struct ContentView: View {
                         }
                         .buttonStyle(ControlStyle(.quiet, compact: true))
                         .keyboardShortcut("r")
-                        .accessibilityLabel("Обновить")
-                        .help("Обновить (⌘R)")
+                        .accessibilityLabel(language[.refresh])
+                        .help(language[.refreshShortcut])
                         .disabled(runner.isRunning)
                     }
+                    LanguageSwitcher(language: $language)
                 }
-                .padding(.leading, 94) // Native window controls
+                .fixedSize()
                 .padding(.trailing, 18)
-                navigationStrip
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .frame(height: 64)
 
@@ -132,7 +143,7 @@ struct ContentView: View {
                     Image(systemName: "arrow.uturn.backward.circle").foregroundStyle(XR.amber)
                     Text(deviceSubtitle).font(XR.mono(11)).foregroundStyle(XR.secondary)
                     Spacer()
-                    Button("Выйти из Recovery") { runExitRecovery() }
+                    Button(language[.exitRecovery]) { runExitRecovery() }
                         .buttonStyle(ControlStyle(.secondary, compact: true))
                         .disabled(runner.isRunning)
                 }
@@ -155,7 +166,7 @@ struct ContentView: View {
                         Image(systemName: tab.icon)
                             .font(XR.sans(12, .semibold))
                             .foregroundStyle(selected ? XR.mint : XR.muted)
-                        Text(tab.rawValue)
+                        Text(language[tab.title])
                             .font(XR.sans(13, .semibold))
                             .foregroundStyle(selected ? XR.text : XR.secondary)
                     }
@@ -183,7 +194,7 @@ struct ContentView: View {
 
     private var deviceInfo: some View {
         VStack(alignment: .leading, spacing: 14) {
-            DeviceBadge(mode: monitor.deviceMode)
+            DeviceBadge(mode: monitor.deviceMode, language: language)
             Hairline()
             Text(deviceSubtitle)
                 .font(XR.mono(12))
@@ -192,10 +203,10 @@ struct ContentView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
             if let device = monitor.usbDevice {
-                infoRow("USB ID", String(format: "%04x:%04x", device.vendorID, device.productID))
+                infoRow(language[.usbID], String(format: "%04x:%04x", device.vendorID, device.productID))
             }
             if monitor.isPaused {
-                Text("Опрос USB приостановлен до завершения команды.")
+                Text(language[.pollingPaused])
                     .font(XR.sans(12)).foregroundStyle(XR.amber)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -209,9 +220,9 @@ struct ContentView: View {
         switch monitor.deviceMode {
         case .disconnected:
             if let ecid = monitor.workspace.ticketECID {
-                return "USB не подключён • сохранённый тикет ECID \(ecid)"
+                return language[.savedTicket(ecid)]
             }
-            return "Подключите iPhone XR через USB-A → Lightning или RP2350"
+            return language[.connectViaUSB]
         case .normal(let udid, let name, let ios, let build):
             let parts = [
                 name ?? "iPhone XR",
@@ -222,14 +233,14 @@ struct ContentView: View {
             return parts.joined(separator: " • ")
         case .recovery:
             let ecid = monitor.usbDevice?.ecid ?? ""
-            return "Recovery 05ac:1281\(ecid.isEmpty ? "" : " • ECID \(ecid)")"
+            return "\(language[monitor.deviceMode.badgeText]) 05ac:1281\(ecid.isEmpty ? "" : " • ECID \(ecid)")"
         case .dfu(_, let pwned, let tag):
             let cpid = monitor.usbDevice?.cpid ?? "8020"
             let ecid = monitor.usbDevice?.ecid ?? ""
-            let pwnText = pwned ? "PWND:[\(tag ?? "USBLiter8")]" : "не пропатчен USBLiter8"
+            let pwnText = pwned ? "PWND:[\(tag ?? "USBLiter8")]" : language[.notPatched]
             return "DFU 05ac:1227 • CPID \(cpid)\(ecid.isEmpty ? "" : " • \(ecid)") • \(pwnText)"
         case .restoreOS:
-            return "Устройство USB без lockdownd (SSHRD / Restore OS)"
+            return language[.noLockdown]
         }
     }
 
@@ -245,16 +256,16 @@ struct ContentView: View {
 
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Быстрые действия").font(XR.sans(16, .semibold)).frame(height: 29)
+                    Text(language[.quickActions]).font(XR.sans(16, .semibold)).frame(height: 29)
                     quickActions(height: tileHeight)
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("Рабочая среда").font(XR.sans(16, .semibold))
+                        Text(language[.workspace]).font(XR.sans(16, .semibold))
                         Spacer(minLength: 0)
                         Button { showWorkspaceInfo.toggle() } label: {
                             HStack(spacing: 4) {
-                                Text("Подробнее").font(XR.sans(12, .medium))
+                                Text(language[.details]).font(XR.sans(12, .medium))
                                 Image(systemName: "chevron.right").font(XR.sans(9, .semibold))
                             }
                         }
@@ -298,7 +309,7 @@ struct ContentView: View {
                 if mode == .disconnected && monitor.workspace.hostToolsReady {
                     Button { selectedTab = .wizard } label: {
                         HStack(spacing: 8) {
-                            Text("Первая установка")
+                            Text(language[.firstInstall])
                             Image(systemName: "arrow.right").font(XR.sans(11, .semibold))
                         }
                     }
@@ -315,7 +326,7 @@ struct ContentView: View {
             ZStack(alignment: .trailing) {
                 LinearGradient(colors: [Color(rgb: 0x222629), Color(rgb: 0x1B1F22), Color(rgb: 0x12191B)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
-                DeviceStage(mode: mode)
+                DeviceStage(mode: mode, language: language)
                     .frame(width: width * 0.42)
                     .accessibilityHidden(true)
             }
@@ -333,7 +344,7 @@ struct ContentView: View {
                 .foregroundStyle(monitor.deviceMode == .disconnected ? XR.mint : monitor.deviceMode.badgeColor)
             switch monitor.deviceMode {
             case .normal(_, let name, let version, let build):
-                Text(name ?? "iPhone XR").truncationMode(.middle)
+                Text(name ?? "iPhone XR")
                 if let version {
                     VerticalRule()
                     Text("iOS \(version)").fixedSize()
@@ -351,7 +362,7 @@ struct ContentView: View {
                 Text("22H390").foregroundStyle(XR.muted)
             }
         }
-        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
         .font(XR.mono(11.5, .medium))
         .foregroundStyle(XR.secondary)
     }
@@ -367,9 +378,9 @@ struct ContentView: View {
     private var heroState: HeroState {
         if !monitor.workspace.hostToolsReady {
             return HeroState(
-                title: "Подготовьте Mac",
-                description: "В tools/host/darwin-arm64 не хватает компонентов. Соберите утилиты для работы с iPhone.",
-                buttonTitle: "Собрать утилиты", icon: "hammer",
+                title: language[.prepareMac],
+                description: language[.prepareMacDetail],
+                buttonTitle: language[.buildTools], icon: "hammer",
                 action: { runSetupMacOS() }
             )
         }
@@ -378,46 +389,44 @@ struct ContentView: View {
         case .dfu(_, let pwned, _):
             if monitor.workspace.restoreComplete && monitor.workspace.ticketExists {
                 return HeroState(
-                    title: "Загрузка iOS 18.7.12",
-                    description: pwned
-                        ? "Устройство в Pwned DFU. AP-тикет сохранён. Можно загрузить iOS без стирания данных."
-                        : "Устройство в DFU. Запускайте загрузку, если iPhone уже подготовлен через RP2350.",
-                    buttonTitle: "Загрузить iOS", icon: "power",
+                    title: language[.bootVersion],
+                    description: language[pwned ? .pwnedReady : .dfuReady],
+                    buttonTitle: language[.bootIOS], icon: "power",
                     action: { runNormalBoot() }
                 )
             }
             return HeroState(
-                title: "Первая установка",
-                description: "В рабочей папке нет записи о завершённом восстановлении или AP-тикета. Откройте мастер установки.",
-                buttonTitle: "К установке", icon: "arrow.right",
+                title: language[.firstInstall],
+                description: language[.firstInstallDetail],
+                buttonTitle: language[.openInstaller], icon: "arrow.right",
                 action: { selectedTab = .wizard }
             )
         case .normal:
             return HeroState(
-                title: "Включите твики",
-                description: "После загрузки iOS модуль lhook отключён. Включение твиков и VPN-хуков перезапустит SpringBoard.",
-                buttonTitle: "Включить твики", icon: "switch.2",
+                title: language[.tweaksTitle],
+                description: language[.tweaksDetail],
+                buttonTitle: language[.enableTweaks], icon: "switch.2",
                 action: { runTweaksEnable() }
             )
         case .recovery:
             return HeroState(
-                title: "iPhone в режиме Recovery",
-                description: "Откройте таймер для перехода в DFU или выйдите из Recovery с помощью кнопки вверху.",
-                buttonTitle: "Открыть DFU-таймер", icon: "timer",
+                title: language[.recoveryTitle],
+                description: language[.recoveryDetail],
+                buttonTitle: language[.openTimer], icon: "timer",
                 action: { showDFUAssistant = true }
             )
         case .restoreOS:
             return HeroState(
-                title: "Установка Userland",
-                description: "Рамдиск активен. Можно установить Procursus, ElleKit, Sileo и Dropbear.",
-                buttonTitle: "Установить Userland", icon: "shippingbox",
+                title: language[.userlandTitle],
+                description: language[.userlandDetail],
+                buttonTitle: language[.installUserland], icon: "shippingbox",
                 action: { runInstallUserland() }
             )
         case .disconnected:
             return HeroState(
-                title: "Подключите iPhone XR",
-                description: "Используйте кабель USB-A → Lightning или RP2350. Для запуска iOS переведите iPhone в Pwned DFU.",
-                buttonTitle: "Открыть DFU-таймер", icon: "timer",
+                title: language[.connectPhone],
+                description: language[.connectPhoneDetail],
+                buttonTitle: language[.openTimer], icon: "timer",
                 action: { showDFUAssistant = true }
             )
         }
@@ -428,27 +437,27 @@ struct ContentView: View {
         let normal = monitor.deviceMode.isNormal
         let dfu = monitor.deviceMode.isDFU
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 12) {
-            actionTile("Загрузить iOS", icon: "power",
-                       detail: !ticket ? "Нужен AP-тикет" : (dfu ? "Tethered Boot" : "Нужен Pwned DFU"),
-                       hint: "Загрузка iOS 18.7.12 из Pwned DFU без стирания данных.",
+            actionTile(language[.bootIOS], icon: "power",
+                       detail: language[!ticket ? .needsTicket : (dfu ? .tetheredBoot : .needsPwnedDFU)],
+                       hint: language[.bootHint],
                        height: height, available: ticket && dfu) {
                 runNormalBoot()
             }
-            actionTile("Включить твики", icon: "switch.2",
-                       detail: normal ? "lhook и перезапуск" : "Нужен режим Normal iOS",
-                       hint: "Включить lhook и перезапустить системные службы и SpringBoard.",
+            actionTile(language[.enableTweaks], icon: "switch.2",
+                       detail: language[normal ? .lhookRestart : .needsNormal],
+                       hint: language[.tweaksHint],
                        height: height, available: normal) {
                 runTweaksEnable()
             }
-            actionTile("Загрузить SSHRD", icon: "terminal",
-                       detail: !ticket ? "Нужен AP-тикет" : (dfu ? "SSH-рамдиск" : "Нужен Pwned DFU"),
-                       hint: "Загрузка SSH-рамдиска для установки Userland или бэкапа /mnt2.",
+            actionTile(language[.bootSSHRD], icon: "terminal",
+                       detail: language[!ticket ? .needsTicket : (dfu ? .sshRamdisk : .needsPwnedDFU)],
+                       hint: language[.sshrdHint],
                        height: height, available: ticket && dfu) {
                 runSSHRDBoot(preRestore: !monitor.workspace.restoreComplete)
             }
-            actionTile("Финализация", icon: "checkmark.seal",
-                       detail: normal ? (offlineFinalize ? "Офлайн, без VPN" : "Онлайн, APT") : "Нужен режим Normal iOS",
-                       hint: "Проверка APT, установка ldid, tweaksign, PreferenceLoader и системного Sileo.",
+            actionTile(language[.finalize], icon: "checkmark.seal",
+                       detail: language[normal ? (offlineFinalize ? .offlineNoVPN : .onlineAPT) : .needsNormal],
+                       hint: language[.finalizeHint],
                        height: height, available: normal) {
                 runFinalize(apply: true)
             }
@@ -491,13 +500,13 @@ struct ContentView: View {
     private var workspacePanel: some View {
         let workspace = monitor.workspace
         return VStack(spacing: 0) {
-            workspaceRow("Утилиты macOS", icon: "hammer", ready: workspace.hostToolsReady)
+            workspaceRow(language[.macTools], icon: "hammer", ready: workspace.hostToolsReady)
             Hairline()
-            workspaceRow("AP-тикет", icon: "ticket", ready: workspace.ticketExists)
+            workspaceRow(language[.apTicket], icon: "ticket", ready: workspace.ticketExists)
             Hairline()
-            workspaceRow("Восстановление", icon: "arrow.counterclockwise", ready: workspace.restoreComplete)
+            workspaceRow(language[.restore], icon: "arrow.counterclockwise", ready: workspace.restoreComplete)
             Hairline()
-            workspaceRow("Бэкап активации", icon: "externaldrive", ready: workspace.hasFullActivationBackup,
+            workspaceRow(language[.activationBackup], icon: "externaldrive", ready: workspace.hasFullActivationBackup,
                          count: "\(workspace.activationFilesCount)/4")
         }
         .padding(.horizontal, 16)
@@ -516,7 +525,7 @@ struct ContentView: View {
             Image(systemName: ready ? "checkmark.circle.fill" : "minus.circle")
                 .font(XR.sans(14))
                 .foregroundStyle(ready ? XR.mint : XR.muted.opacity(0.7))
-                .accessibilityLabel(ready ? "Готово" : "Нет")
+                .accessibilityLabel(language[ready ? .ready : .missing])
         }
         .frame(maxHeight: .infinity)
         .accessibilityElement(children: .combine)
@@ -525,13 +534,13 @@ struct ContentView: View {
     private var workspaceInfo: some View {
         let workspace = monitor.workspace
         return VStack(alignment: .leading, spacing: 13) {
-            Text("Рабочая среда").font(XR.sans(15, .semibold))
+            Text(language[.workspace]).font(XR.sans(15, .semibold))
             Hairline()
-            infoRow("Каталог", monitor.repoRoot.path)
+            infoRow(language[.directory], monitor.repoRoot.path)
             infoRow("ECID", workspace.ticketECID ?? "—")
-            infoRow("SHA-384 тикета", workspace.ticketSHA384Prefix.map { "\($0)…" } ?? "—")
-            infoRow("Ключ SSH", workspace.sshKeyPresent ? "~/.ssh/xra1n-xr" : "Нет")
-            infoRow("Bootset", workspace.normalBootsetReady ? "Готов" : "Нет")
+            infoRow(language[.ticketHash], workspace.ticketSHA384Prefix.map { "\($0)…" } ?? "—")
+            infoRow(language[.sshKey], workspace.sshKeyPresent ? "~/.ssh/xra1n-xr" : language[.missing])
+            infoRow(language[.bootset], language[workspace.normalBootsetReady ? .bootsetReady : .missing])
         }
         .padding(18)
         .frame(width: 380)
@@ -540,7 +549,7 @@ struct ContentView: View {
 
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            Text(label).foregroundStyle(XR.secondary).frame(width: 100, alignment: .leading)
+            Text(label).foregroundStyle(XR.secondary).frame(width: 112, alignment: .leading)
             Text(value)
                 .font(XR.mono(12))
                 .textSelection(.enabled)
@@ -554,7 +563,7 @@ struct ContentView: View {
     private var wizardView: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Пошаговая установка").font(XR.sans(21, .semibold))
+                Text(language[.installation]).font(XR.sans(21, .semibold))
                 Spacer()
                 Text("iPhone XR   /   iOS 18.7.12").font(XR.mono(11.5, .medium)).foregroundStyle(XR.muted)
             }
@@ -562,69 +571,69 @@ struct ContentView: View {
 
             wizardRow(
                 number: "01",
-                title: "Проверка окружения macOS",
-                detail: "Проверка img4, idevicerestore, usbliter8ctl, libirecovery, libimobiledevice и usbmuxd.",
+                title: language[.checkMac],
+                detail: language[.checkMacDetail],
                 done: monitor.workspace.hostToolsReady
             ) {
-                Button("Проверить") { runHostCheck() }
+                Button(language[.check]) { runHostCheck() }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning)
-                Button("Собрать") { runSetupMacOS() }
+                Button(language[.build]) { runSetupMacOS() }
                     .buttonStyle(ControlStyle(.accent, compact: true))
                     .disabled(runner.isRunning)
             }
 
             wizardRow(
                 number: "02",
-                title: "Бэкап активации до сброса",
-                detail: "Необязательно. Сохраните тикет без стирания, загрузите SSHRD и скопируйте четыре файла активации с /mnt2.",
+                title: language[.beforeErase],
+                detail: language[.beforeEraseDetail],
                 done: monitor.workspace.hasFullActivationBackup
             ) {
-                Button("Тикет") { runCaptureTicketOnly() }
+                Button(language[.ticket]) { runCaptureTicketOnly() }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning)
-                Button("SSHRD") { runSSHRDBoot(preRestore: true) }
+                Button(language[.bootSSHRD]) { runSSHRDBoot(preRestore: true) }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning || !monitor.workspace.ticketExists)
-                Button("Сохранить") { runBackupActivation() }
+                Button(language[.save]) { runBackupActivation() }
                     .buttonStyle(ControlStyle(.accent, compact: true))
                     .disabled(runner.isRunning)
             }
 
             wizardRow(
                 number: "03",
-                title: "Erase Restore iOS 18.7.12 (22H390)",
-                detail: "Полное стирание данных. Подготовка IPSW, сохранение AP-тикета и прошивка из Pwned DFU.",
+                title: language[.restoreVersion],
+                detail: language[.restoreDetail],
                 done: monitor.workspace.restoreComplete, destructive: true
             ) {
-                Button("Только CFW") { runRestorePrepareOnly() }
+                Button(language[.prepareCFW]) { runRestorePrepareOnly() }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning)
                 if monitor.workspace.cfwPrepared {
-                    Button("С готовой CFW") { confirmReuseRestore = true }
-                        .help("Erase Restore с уже подготовленной CFW. Стирает все данные.")
+                    Button(language[.reuseCFW]) { confirmReuseRestore = true }
+                        .help(language[.reuseHint])
                         .buttonStyle(ControlStyle(.destructive, compact: true))
                         .disabled(runner.isRunning)
                 }
-                Button("Erase Restore") { confirmEraseRestore = true }
+                Button(language[.eraseAndRestore]) { confirmEraseRestore = true }
                     .buttonStyle(ControlStyle(.destructive, compact: true))
                     .disabled(runner.isRunning)
             }
 
             wizardRow(
                 number: "04",
-                title: "SSHRD и установка Userland",
-                detail: "Загрузите SSHRD из Pwned DFU и установите Procursus, ElleKit, Sileo и Dropbear.",
+                title: language[.sshrdAndUserland],
+                detail: language[.sshrdAndUserlandDetail],
                 done: monitor.workspace.sshKeyPresent && monitor.workspace.sshrdBootsetReady
             ) {
-                Button("SSHRD") { runSSHRDBoot(preRestore: false) }
+                Button(language[.bootSSHRD]) { runSSHRDBoot(preRestore: false) }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning || !monitor.workspace.ticketExists)
-                Button("Userland") { runInstallUserland() }
+                Button(language[.installUserland]) { runInstallUserland() }
                     .buttonStyle(ControlStyle(.accent, compact: true))
                     .disabled(runner.isRunning)
                 if monitor.workspace.hasFullActivationBackup {
-                    Button("Активация") { runRestoreActivation() }
+                    Button(language[.activation]) { runRestoreActivation() }
                         .buttonStyle(ControlStyle(.secondary, compact: true))
                         .disabled(runner.isRunning)
                 }
@@ -632,31 +641,31 @@ struct ContentView: View {
 
             wizardRow(
                 number: "05",
-                title: "Tethered Boot (Normal iOS)",
-                detail: "Загрузка iOS 18.7.12 из Pwned DFU. Повторяйте после каждой перезагрузки.",
+                title: language[.normalBoot],
+                detail: language[.normalBootDetail],
                 done: monitor.workspace.normalBootsetReady && monitor.deviceMode.isNormal
             ) {
-                Button("Bootset") { runNormalPrepareOnly() }
+                Button(language[.bootset]) { runNormalPrepareOnly() }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning || !monitor.workspace.ticketExists)
-                Button("Boot iOS") { runNormalBoot() }
+                Button(language[.bootIOS]) { runNormalBoot() }
                     .buttonStyle(ControlStyle(.accent, compact: true))
                     .disabled(runner.isRunning || !monitor.workspace.ticketExists)
             }
 
             wizardRow(
                 number: "06",
-                title: "Финализация и активация твиков",
-                detail: "Настройка APT и Sileo, установка ldid, tweaksign и PreferenceLoader, включение lhook.",
+                title: language[.finalizeAndEnable],
+                detail: language[.finalizeDetail],
                 done: finalizeVerified
             ) {
-                Button("Проверка") { runFinalize(apply: false) }
+                Button(language[.verify]) { runFinalize(apply: false) }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning)
-                Button(offlineFinalize ? "Офлайн" : "Онлайн") { runFinalize(apply: true) }
+                Button(language[offlineFinalize ? .offline : .online]) { runFinalize(apply: true) }
                     .buttonStyle(ControlStyle(.accent, compact: true))
                     .disabled(runner.isRunning)
-                Button("lhook") { runTweaksEnable() }
+                Button(language[.enableLhookButton]) { runTweaksEnable() }
                     .buttonStyle(ControlStyle(.secondary, compact: true))
                     .disabled(runner.isRunning)
             }
@@ -679,7 +688,7 @@ struct ContentView: View {
                 }
             }
             .frame(width: 32, height: 32)
-            .accessibilityLabel(done ? "Шаг \(number) выполнен" : "Шаг \(number)")
+            .accessibilityLabel(language[.step(number, done: done)])
             VStack(alignment: .leading, spacing: 5) {
                 Text(title).font(XR.sans(14, .semibold))
                 Text(detail)
@@ -704,36 +713,40 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(spacing: 13) {
                 HStack(spacing: 18) {
-                    Text("Установка .ipa").font(XR.sans(21, .semibold))
+                    Text(language[.ipaInstall]).font(XR.sans(21, .semibold))
                     Spacer()
-                    OptionSwitch(label: "Без песочницы", isOn: $ipaNoSandbox)
-                    OptionSwitch(label: "Respring", isOn: $ipaRespring)
+                    OptionSwitch(label: language[.noSandbox], isOn: $ipaNoSandbox)
+                    OptionSwitch(label: language[.respring], isOn: $ipaRespring)
                 }
                 ipaDropZone
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Инструменты устройства").font(XR.sans(16, .semibold))
+                Text(language[.deviceTools]).font(XR.sans(16, .semibold))
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                    utility("Root SSH в Terminal", icon: "terminal") { openSSHTerminal() }
-                    utility("TrollStore Lite", icon: "shippingbox") { runInstallTrollStoreLite() }
-                    utility("Статус lhook", icon: "waveform.path.ecg") { runTweaksStatus() }
-                    utility("Respring", icon: "arrow.triangle.2.circlepath") { runRespring() }
-                    utility("Выйти из Recovery", icon: "arrow.uturn.backward.circle") { runExitRecovery() }
-                    utility("Открыть папку", icon: "folder", allowWhileRunning: true) {
+                    utility(language[.rootSSH], icon: "terminal") { openSSHTerminal() }
+                    utility(language[.installTrollStore], icon: "shippingbox") { runInstallTrollStoreLite() }
+                    utility(language[.lhookStatus], icon: "waveform.path.ecg") { runTweaksStatus() }
+                    utility(language[.respring], icon: "arrow.triangle.2.circlepath") { runRespring() }
+                    utility(language[.exitRecovery], icon: "arrow.uturn.backward.circle") { runExitRecovery() }
+                    utility(language[.openFolder], icon: "folder", allowWhileRunning: true) {
                         NSWorkspace.shared.open(monitor.repoRoot)
                     }
                 }
             }
 
             VStack(alignment: .leading, spacing: 12) {
-                Text("Параметры").font(XR.sans(16, .semibold))
+                Text(language[.settings]).font(XR.sans(16, .semibold))
                 VStack(spacing: 13) {
                     HStack(spacing: 22) {
-                        OptionSwitch(label: "Офлайн-финализация (GitHub, без VPN)", isOn: $offlineFinalize)
+                        OptionSwitch(label: language[.offlineFinalize], isOn: $offlineFinalize)
                         VerticalRule()
-                        OptionSwitch(label: "DCSD Serial (--serial)", isOn: $useSerialDCSD)
-                        Spacer()
+                        OptionSwitch(label: language[.serial], isOn: $useSerialDCSD)
+                        Spacer(minLength: 0)
+                        HStack(spacing: 10) {
+                            Text(language[.language]).font(XR.sans(12, .medium)).foregroundStyle(XR.secondary)
+                            LanguageSwitcher(language: $language)
+                        }
                     }
                     Hairline()
                     HStack(spacing: 12) {
@@ -741,12 +754,11 @@ struct ContentView: View {
                         Text(monitor.repoRoot.path)
                             .font(XR.mono(12))
                             .foregroundStyle(XR.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .help(monitor.repoRoot.path)
                         Spacer()
-                        Button("Изменить…") { pickRepoFolder() }
+                        Button(language[.changeFolder]) { pickRepoFolder() }
                             .buttonStyle(ControlStyle(.secondary, compact: true))
                             .disabled(runner.isRunning)
                     }
@@ -767,9 +779,9 @@ struct ContentView: View {
                 .background(XR.mint.opacity(0.085), in: RoundedRectangle(cornerRadius: 16))
                 .scaleEffect(isDropTargeted && !reduceMotion ? 1.08 : 1)
             VStack(alignment: .leading, spacing: 6) {
-                Text(isDropTargeted ? "Отпустите файл для установки" : "Перетащите файл .ipa сюда")
+                Text(language[isDropTargeted ? .releaseIPA : .dropIPA])
                     .font(XR.sans(17, .semibold))
-                Text("Локальная распаковка, подпись Mach-O через ldid и регистрация в uicache.")
+                Text(language[.ipaDetail])
                     .font(XR.sans(12)).foregroundStyle(XR.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .lineSpacing(2)
@@ -777,16 +789,16 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(spacing: 8) {
                 Button { pickAndInstallIPA() } label: {
-                    Text("Выбрать .ipa…").frame(width: 152)
+                    Text(language[.chooseIPA]).frame(width: 152)
                 }
                 .buttonStyle(ControlStyle(.primary))
                 Button {
-                    runIPACmd(["--list"], title: "Список /var/jb/Applications")
+                    runIPACmd(["--list"], title: .listDirectory)
                 } label: {
-                    Text("Список приложений").frame(width: 152)
+                    Text(language[.listApplications]).frame(width: 152)
                 }
                 .buttonStyle(ControlStyle())
-                .help("Список /var/jb/Applications")
+                .help(language[.listDirectory])
             }
             .disabled(runner.isRunning)
         }
@@ -834,7 +846,7 @@ struct ContentView: View {
     private func runPython(
         _ script: String,
         args: [String] = [],
-        title: String,
+        title: LocalizedText,
         stages: Int? = nil,
         onComplete: (@MainActor (Int32) -> Void)? = nil
     ) {
@@ -849,7 +861,7 @@ struct ContentView: View {
         runner.run(spec, onComplete: onComplete)
     }
 
-    private func runShell(_ script: String, args: [String] = [], title: String, stages: Int? = nil) {
+    private func runShell(_ script: String, args: [String] = [], title: LocalizedText, stages: Int? = nil) {
         showConsole = true
         let spec = XRa1nCommandSpec(
             title: title,
@@ -862,53 +874,53 @@ struct ContentView: View {
     }
 
     private func runHostCheck() {
-        runPython("host_tools.py", args: ["--check"], title: "Проверка macOS host-утилит", stages: 1)
+        runPython("host_tools.py", args: ["--check"], title: .checkHost, stages: 1)
     }
 
     private func runSetupMacOS() {
-        runShell("tools/setup-macos.sh", title: "Сборка macOS host-утилит", stages: 6)
+        runShell("tools/setup-macos.sh", title: .buildHost, stages: 6)
     }
 
     private func runCaptureTicketOnly() {
-        runPython("run_sshrd_boot.py", args: ["--capture-ticket-only"], title: "Захват тикета (без стирания)", stages: 3)
+        runPython("run_sshrd_boot.py", args: ["--capture-ticket-only"], title: .captureTicket, stages: 3)
     }
 
     private func runSSHRDBoot(preRestore: Bool) {
         var args = ["--boot"]
         if preRestore { args.append("--pre-restore") }
         args.append(contentsOf: serialFlag())
-        runPython("run_sshrd_boot.py", args: args, title: preRestore ? "Загрузка SSHRD (pre-restore)" : "Загрузка SSHRD", stages: 14)
+        runPython("run_sshrd_boot.py", args: args, title: preRestore ? .sshrdBeforeRestore : .sshrdBoot, stages: 14)
     }
 
     private func runBackupActivation() {
-        runPython("activation/backup_activation_mnt2.py", title: "Бэкап записей активации (/mnt2)", stages: 6)
+        runPython("activation/backup_activation_mnt2.py", title: .backupActivation, stages: 6)
     }
 
     private func runRestoreActivation() {
-        runPython("activation/restore_activation_mnt2.py", title: "Восстановление активации (/mnt2)", stages: 6)
+        runPython("activation/restore_activation_mnt2.py", title: .restoreActivation, stages: 6)
     }
 
     private func runRestorePrepareOnly() {
-        runPython("run_restore.py", args: ["--prepare-only"] + serialFlag(), title: "Подготовка CFW для Restore", stages: 6)
+        runPython("run_restore.py", args: ["--prepare-only"] + serialFlag(), title: .prepareRestore, stages: 6)
     }
 
     private func runEraseRestore(reusePrepared: Bool) {
         var args: [String] = []
         if reusePrepared { args.append("--reuse-prepared") }
         args.append(contentsOf: serialFlag())
-        runPython("run_restore.py", args: args, title: "Erase Restore iOS 18.7.12", stages: 20)
+        runPython("run_restore.py", args: args, title: .eraseVersion, stages: 20)
     }
 
     private func runInstallUserland() {
-        runPython("install_sshrd_userland.py", args: ["--install"], title: "Установка Procursus + Userland", stages: 18)
+        runPython("install_sshrd_userland.py", args: ["--install"], title: .procursus, stages: 18)
     }
 
     private func runNormalPrepareOnly() {
-        runPython("run_normal_boot.py", args: serialFlag(), title: "Сборка normal bootset", stages: 5)
+        runPython("run_normal_boot.py", args: serialFlag(), title: .buildBootset, stages: 5)
     }
 
     private func runNormalBoot() {
-        runPython("run_normal_boot.py", args: ["--boot"] + serialFlag(), title: "Tethered Boot (Normal iOS)", stages: 15)
+        runPython("run_normal_boot.py", args: ["--boot"] + serialFlag(), title: .normalBoot, stages: 15)
     }
 
     private func runFinalize(apply: Bool) {
@@ -916,32 +928,32 @@ struct ContentView: View {
             if code == 0 { finalizeVerified = true }
         }
         if apply && offlineFinalize {
-            runPython("tools/xra1n-finalize-offline.py", args: ["--apply"], title: "Финализация Offline (без VPN)", stages: 10, onComplete: onDone)
+            runPython("tools/xra1n-finalize-offline.py", args: ["--apply"], title: .finalizeOffline, stages: 10, onComplete: onDone)
         } else {
-            runPython("tools/xra1n-finalize.py", args: [apply ? "--apply" : "--check"], title: apply ? "Финализация Online" : "Проверка финализации", stages: 8, onComplete: onDone)
+            runPython("tools/xra1n-finalize.py", args: [apply ? "--apply" : "--check"], title: apply ? .finalizeOnline : .verifyFinalization, stages: 8, onComplete: onDone)
         }
     }
 
     private func runTweaksEnable() {
-        runShell("tools/xra1n-tweaks.sh", args: ["--enable"], title: "Включение твиков (lhook + reload)", stages: 3)
+        runShell("tools/xra1n-tweaks.sh", args: ["--enable"], title: .enableLhook, stages: 3)
     }
 
     private func runTweaksStatus() {
-        runShell("tools/xra1n-tweaks.sh", args: ["--status"], title: "Статус lhook и приложений")
+        runShell("tools/xra1n-tweaks.sh", args: ["--status"], title: .checkTweaks)
     }
 
     private func runRespring() {
-        runShell("tools/xra1n-tweaks.sh", args: ["--respring"], title: "Перезапуск SpringBoard")
+        runShell("tools/xra1n-tweaks.sh", args: ["--respring"], title: .restartSpringBoard)
     }
 
     private func runInstallTrollStoreLite() {
-        runShell("tools/xra1n-tweaks.sh", args: ["--install-trollstore"], title: "Установка TrollStore Lite", stages: 5)
+        runShell("tools/xra1n-tweaks.sh", args: ["--install-trollstore"], title: .installTrollStore, stages: 5)
     }
 
     private func runExitRecovery() {
         showConsole = true
         let spec = XRa1nCommandSpec(
-            title: "Выход из Recovery (irecovery -n)",
+            title: .leaveRecovery,
             executable: "irecovery",
             arguments: ["-n"],
             workingDirectory: monitor.repoRoot,
@@ -950,13 +962,14 @@ struct ContentView: View {
         runner.run(spec)
     }
 
-    private func runIPACmd(_ args: [String], title: String) {
+    private func runIPACmd(_ args: [String], title: LocalizedText) {
         runPython("tools/install-ipa.py", args: args, title: title, stages: 6)
     }
 
     private func pickAndInstallIPA() {
         let panel = NSOpenPanel()
-        panel.title = "Выбери .ipa для установки на XR"
+        panel.title = language[.chooseIPATitle]
+        panel.prompt = language[.install]
         panel.allowedContentTypes = [
             UTType(filenameExtension: "ipa", conformingTo: .zip),
             UTType(filenameExtension: "ipa", conformingTo: .data),
@@ -971,7 +984,7 @@ struct ContentView: View {
                 installIPA(at: url)
             } else {
                 showConsole = true
-                runner.appendLog("[!] Нужен файл .ipa (выбран: \(url.lastPathComponent))", level: .warning)
+                runner.appendLog(.invalidIPA(url.lastPathComponent), level: .warning)
             }
         }
     }
@@ -994,14 +1007,14 @@ struct ContentView: View {
             Task { @MainActor in
                 guard let url = resolvedURL else {
                     showConsole = true
-                    runner.appendLog("[!] Не удалось прочитать перетащенный файл: \(error?.localizedDescription ?? "неизвестный формат")", level: .error)
+                    runner.appendLog(.dropFailed(error?.localizedDescription), level: .error)
                     return
                 }
                 if url.pathExtension.lowercased() == "ipa" {
                     installIPA(at: url)
                 } else {
                     showConsole = true
-                    runner.appendLog("[!] Нужен файл .ipa (получен: \(url.lastPathComponent))", level: .warning)
+                    runner.appendLog(.invalidIPA(url.lastPathComponent), level: .warning)
                 }
             }
         }
@@ -1013,7 +1026,7 @@ struct ContentView: View {
         if ipaNoSandbox { args.append("--no-sandbox") }
         if ipaRespring { args.append("--respring") }
         args.append(url.path)
-        runIPACmd(args, title: "Установка \(url.lastPathComponent)")
+        runIPACmd(args, title: .installFile(url.lastPathComponent))
     }
 
     private func openSSHTerminal() {
@@ -1033,26 +1046,27 @@ struct ContentView: View {
             let ok = NSWorkspace.shared.open(cmdFile)
             showConsole = true
             if ok {
-                runner.appendLog("[+] Открыт Terminal с ./tools/ssh-normal.sh", level: .success)
+                runner.appendLog(.terminalOpened, level: .success)
             } else {
-                runner.appendLog("[!] Не удалось открыть Terminal для \(cmdFile.path)", level: .error)
+                runner.appendLog(.terminalFailed(cmdFile.path), level: .error)
             }
         } catch {
             showConsole = true
-            runner.appendLog("[!] Не удалось создать скрипт SSH: \(error.localizedDescription)", level: .error)
+            runner.appendLog(.scriptFailed(error.localizedDescription), level: .error)
         }
     }
 
     private func pickRepoFolder() {
         let panel = NSOpenPanel()
-        panel.title = "Выбери папку XRa1n-macOS"
+        panel.title = language[.chooseRepoTitle]
+        panel.prompt = language[.selectFolder]
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.directoryURL = monitor.repoRoot
         if panel.runModal() == .OK, let url = panel.url {
             monitor.setRepoRoot(url)
-            runner.appendLog("[+] Рабочий каталог обновлён: \(url.path)", level: .success)
+            runner.appendLog(.directoryChanged(url.path), level: .success)
         }
     }
 }
@@ -1077,6 +1091,7 @@ private extension AppTab {
 
 private struct DeviceStage: View {
     let mode: DeviceMode
+    let language: AppLanguage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var connected: Bool { mode != .disconnected }
@@ -1114,9 +1129,9 @@ private struct DeviceStage: View {
         case .normal(_, _, let version, _):
             readout("checkmark.circle", text: version.map { "iOS \($0)" } ?? "iOS")
         case .recovery:
-            readout("laptopcomputer", text: "Recovery")
+            readout("laptopcomputer", text: language[mode.badgeText])
         case .dfu(_, let pwned, _):
-            readout(pwned ? "lock.open" : "cpu", text: pwned ? "Pwned DFU" : "DFU")
+            readout(pwned ? "lock.open" : "cpu", text: language[mode.badgeText])
         case .restoreOS:
             readout("terminal", text: "SSHRD")
         }
@@ -1155,6 +1170,7 @@ private struct LightningPlug: View {
 private struct ConsoleDrawer: View {
     @ObservedObject var runner: ProcessRunner
     @Binding var expanded: Bool
+    let language: AppLanguage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewState private var copied = false
 
@@ -1171,7 +1187,7 @@ private struct ConsoleDrawer: View {
                 if runner.logs.isEmpty {
                     HStack(spacing: 10) {
                         Image(systemName: "chevron.right").font(XR.mono(12, .bold)).foregroundStyle(XR.mint)
-                        Text("Здесь появится вывод команд").font(XR.mono(12)).foregroundStyle(XR.muted)
+                        Text(language[.consolePlaceholder]).font(XR.mono(12)).foregroundStyle(XR.muted)
                         Spacer()
                     }
                     .padding(.horizontal, 25)
@@ -1200,7 +1216,7 @@ private struct ConsoleDrawer: View {
                         .font(XR.sans(10, .semibold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                     Image(systemName: "terminal").font(XR.sans(14, .medium))
-                    Text("Консоль").font(XR.sans(13, .semibold)).foregroundStyle(XR.text)
+                    Text(language[.console]).font(XR.sans(13, .semibold)).foregroundStyle(XR.text)
                     Text("\(runner.logs.count)")
                         .font(XR.mono(10.5, .medium))
                         .padding(.horizontal, 6)
@@ -1209,19 +1225,18 @@ private struct ConsoleDrawer: View {
                 }
             }
             .buttonStyle(ControlStyle(.quiet, compact: true))
-            .accessibilityValue(expanded ? "Развёрнута" : "Свёрнута")
+            .accessibilityValue(language[expanded ? .expanded : .collapsed])
             .fixedSize()
 
             VerticalRule()
             if runner.isRunning {
                 StatusLight(color: XR.cyan)
             }
-            Text(runner.statusMessage)
+            Text(language[runner.statusMessage])
                 .font(XR.sans(12, .medium))
                 .foregroundStyle(statusColor)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help(runner.statusMessage)
+                .fixedSize(horizontal: false, vertical: true)
+                .help(language[runner.statusMessage])
             Spacer(minLength: 0)
             if runner.isRunning {
                 if let progress = runner.progress {
@@ -1229,7 +1244,7 @@ private struct ConsoleDrawer: View {
                         .font(XR.mono(11, .medium)).foregroundStyle(XR.cyan)
                 }
                 Button { runner.cancel() } label: {
-                    Label("Остановить", systemImage: "stop.fill")
+                    Label(language[.stop], systemImage: "stop.fill")
                 }
                 .buttonStyle(ControlStyle(.destructive, compact: true))
                 .fixedSize()
@@ -1237,12 +1252,12 @@ private struct ConsoleDrawer: View {
             HStack(spacing: 3) {
                 Button {
                     NSPasteboard.general.clearContents()
-                    copied = NSPasteboard.general.setString(runner.fullLogText(), forType: .string)
+                    copied = NSPasteboard.general.setString(runner.fullLogText(in: language), forType: .string)
                 } label: {
-                    Label(copied ? "Скопировано" : "Копировать", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(language[copied ? .copied : .copy], systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
                 Button { runner.clearLogs() } label: {
-                    Label("Очистить", systemImage: "trash")
+                    Label(language[.clear], systemImage: "trash")
                 }
             }
             .buttonStyle(ControlStyle(.quiet, compact: true))
@@ -1250,7 +1265,8 @@ private struct ConsoleDrawer: View {
             .fixedSize()
         }
         .padding(.horizontal, 17)
-        .frame(height: 47)
+        .padding(.vertical, 9)
+        .frame(minHeight: 47)
         .background(Color(rgb: 0x171A1D))
     }
 
@@ -1259,7 +1275,7 @@ private struct ConsoleDrawer: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 5) {
                     ForEach(runner.logs) { line in
-                        ConsoleLine(line: line).id(line.id)
+                        ConsoleLine(line: line, language: language).id(line.id)
                     }
                 }
                 .padding(.horizontal, 24)
@@ -1283,16 +1299,17 @@ private struct ConsoleDrawer: View {
 
 private struct ConsoleLine: View {
     let line: LogLine
+    let language: AppLanguage
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(line.timestamp).font(XR.mono(11)).foregroundStyle(XR.muted)
-            Text(line.level.badge)
+            Text(language[line.level.badge])
                 .font(XR.mono(10, .semibold))
                 .foregroundStyle(line.level.tint)
                 .frame(width: 40, height: 17)
                 .background(line.level.tint.opacity(0.105), in: RoundedRectangle(cornerRadius: 4))
-            Text(verbatim: line.text)
+            Text(verbatim: language[line.text])
                 .font(XR.mono(12))
                 .foregroundStyle(line.level == .plain ? XR.secondary : XR.text)
                 .textSelection(.enabled)

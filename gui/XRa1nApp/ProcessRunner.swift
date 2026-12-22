@@ -4,8 +4,8 @@ import Darwin
 @MainActor
 final class ProcessRunner: ObservableObject {
     @Published var isRunning: Bool = false
-    @Published var currentTitle: String = ""
-    @Published var statusMessage: String = "Готово к работе"
+    @Published var currentTitle = LocalizedText(verbatim: "")
+    @Published var statusMessage = LocalizedText("Готово к работе", "Ready")
     @Published var progress: Double? = nil
     @Published var lastExitCode: Int32? = nil
     @Published var logs: [LogLine] = []
@@ -23,12 +23,17 @@ final class ProcessRunner: ObservableObject {
         return df
     }()
 
-    func appendLog(_ text: String, level: LogLevel? = nil) {
+    func appendLog(_ message: LocalizedText, level: LogLevel) {
+        appendLog(message.ru, level: level, english: message.en)
+    }
+
+    func appendLog(_ text: String, level: LogLevel? = nil, english: String? = nil) {
         let trimmed = text.trimmingCharacters(in: .newlines)
         guard !trimmed.isEmpty else { return }
         let resolvedLevel = level ?? classifyLine(trimmed)
         let stamp = Self.timeFormatter.string(from: Date())
-        logs.append(LogLine(timestamp: stamp, text: trimmed, level: resolvedLevel))
+        let message = LocalizedText(trimmed, english ?? trimmed)
+        logs.append(LogLine(timestamp: stamp, text: message, level: resolvedLevel))
         if logs.count > 2000 {
             logs.removeFirst(logs.count - 2000)
         }
@@ -39,20 +44,21 @@ final class ProcessRunner: ObservableObject {
         logs.removeAll()
     }
 
-    func fullLogText() -> String {
-        logs.map { "[\($0.timestamp)] \($0.text)" }.joined(separator: "\n")
+    func fullLogText(in language: AppLanguage) -> String {
+        logs.map { "[\($0.timestamp)] \(language[$0.text])" }.joined(separator: "\n")
     }
 
     func run(_ spec: XRa1nCommandSpec, onComplete: (@MainActor (Int32) -> Void)? = nil) {
         guard !isRunning else {
-            appendLog("[!] Другая задача уже выполняется: \(currentTitle)", level: .warning)
+            appendLog(.init("[!] Другая задача уже выполняется: \(currentTitle.ru)",
+                            "[!] Another task is already running: \(currentTitle.en)"), level: .warning)
             return
         }
 
         isRunning = true
         cancelledByUser = false
         currentTitle = spec.title
-        statusMessage = "Выполняется: \(spec.title)..."
+        statusMessage = .init("Выполняется: \(spec.title.ru)…", "Running: \(spec.title.en)…")
         lastExitCode = nil
         completedStages = 0
         expectedStages = spec.expectedStages
@@ -143,16 +149,20 @@ final class ProcessRunner: ObservableObject {
                 self.lastExitCode = code
                 if wasCancelled {
                     self.progress = nil
-                    self.statusMessage = "Остановлено: \(spec.title)"
-                    self.appendLog("[!] Задача остановлена пользователем", level: .warning)
+                    self.statusMessage = .init("Остановлено: \(spec.title.ru)", "Stopped: \(spec.title.en)")
+                    self.appendLog(.init("[!] Задача остановлена пользователем",
+                                         "[!] Task stopped by the user"), level: .warning)
                 } else if code == 0 {
                     self.progress = 1.0
-                    self.statusMessage = "Готово: \(spec.title)"
-                    self.appendLog("[+] Завершено успешно (\(spec.title))", level: .success)
+                    self.statusMessage = .init("Готово: \(spec.title.ru)", "Done: \(spec.title.en)")
+                    self.appendLog(.init("[+] Завершено успешно (\(spec.title.ru))",
+                                         "[+] Completed successfully (\(spec.title.en))"), level: .success)
                 } else {
                     self.progress = nil
-                    self.statusMessage = "Ошибка (код \(code)): \(spec.title)"
-                    self.appendLog("[!] Процесс завершился с кодом \(code)", level: .error)
+                    self.statusMessage = .init("Ошибка (код \(code)): \(spec.title.ru)",
+                                               "Failed (exit \(code)): \(spec.title.en)")
+                    self.appendLog(.init("[!] Процесс завершился с кодом \(code)",
+                                         "[!] Process exited with code \(code)"), level: .error)
                 }
                 onComplete?(code)
             }
@@ -170,8 +180,9 @@ final class ProcessRunner: ObservableObject {
             try? writeHandle.close()
             isRunning = false
             progress = nil
-            statusMessage = "Не удалось запустить процесс"
-            appendLog("[!] Ошибка запуска: \(error.localizedDescription)", level: .error)
+            statusMessage = .init("Не удалось запустить процесс", "Could not start the process")
+            appendLog(.init("[!] Ошибка запуска: \(error.localizedDescription)",
+                            "[!] Launch failed: \(error.localizedDescription)"), level: .error)
             onComplete?(-1)
         }
     }
@@ -180,7 +191,8 @@ final class ProcessRunner: ObservableObject {
         guard isRunning, let proc = activeProcess else { return }
         cancelledByUser = true
         let pid = proc.processIdentifier
-        appendLog("[!] Остановка процесса (PID \(pid))...", level: .warning)
+        appendLog(.init("[!] Остановка процесса (PID \(pid))…",
+                        "[!] Stopping process (PID \(pid))…"), level: .warning)
         if pid > 0 {
             _ = kill(-pid, SIGTERM)
             DispatchQueue.global().asyncAfter(deadline: .now() + 1.2) {

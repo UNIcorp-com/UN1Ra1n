@@ -203,6 +203,37 @@ struct OptionSwitch: View {
     }
 }
 
+struct LanguageSwitcher: View {
+    @Binding var language: AppLanguage
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach([AppLanguage.en, .ru]) { option in
+                let selected = option == language
+                let name = language[option == .en ? .english : .russian]
+                Button { language = option } label: {
+                    Text(option.rawValue.uppercased())
+                        .font(XR.mono(11, .semibold))
+                        .foregroundStyle(selected ? XR.mint : XR.secondary)
+                        .frame(width: 30, height: 23)
+                        .background(selected ? XR.mint.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ControlStyle(.tab))
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .help(name)
+            }
+        }
+        .padding(3)
+        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(XR.line))
+        .fixedSize()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(language[.language])
+    }
+}
+
 struct StatusLight: View {
     let color: Color
     var active = true
@@ -236,14 +267,16 @@ struct StatusLight: View {
 
 struct DeviceBadge: View {
     let mode: DeviceMode
+    let language: AppLanguage
 
     var body: some View {
         HStack(spacing: 6) {
             StatusLight(color: mode.badgeColor, active: mode != .disconnected, pulsing: false)
-            Text(mode.badgeText)
+            Text(language[mode.badgeText])
                 .font(XR.sans(12, .medium))
                 .foregroundStyle(mode == .disconnected ? XR.secondary : mode.badgeColor)
                 .lineLimit(1)
+                .accessibilityLabel(language[mode.title])
         }
         .fixedSize()
     }

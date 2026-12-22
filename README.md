@@ -71,10 +71,10 @@ python3 host_tools.py --check
 
 ### Native macOS GUI (`XRa1n.app`)
 
-Build and launch the native SwiftUI macOS application (live IOKit USB monitor,
-guided 6-step install wizard, interactive DFU countdown timer, one-click
-tethered boot & `lhook` runtime toggle, drag-and-drop `.ipa` installer, and
-live console):
+Build and launch the native SwiftUI macOS application (bilingual **EN / RU**
+switcher, live IOKit USB monitor, guided 6-step install wizard, interactive DFU
+countdown timer, one-click tethered boot & `lhook` runtime toggle, drag-and-drop
+`.ipa` installer, and live console):
 
 ```sh
 ./tools/build-gui-macos.sh

@@ -8,34 +8,35 @@ enum DeviceMode: Equatable {
     case dfu(serial: String, pwned: Bool, pwnTag: String?)
     case restoreOS(serial: String)
 
-    var title: String {
+    var title: LocalizedText {
         switch self {
         case .disconnected:
-            return "Устройство не подключено"
+            return .init("Устройство не подключено", "No device connected")
         case .normal(_, let name, let ios, _):
             let model = name ?? "iPhone XR"
-            if let ios { return "\(model) • iOS \(ios)" }
-            return "\(model) • Normal Mode"
+            if let ios { return .init(verbatim: "\(model) • iOS \(ios)") }
+            return .init("\(model) • Обычный режим", "\(model) • Normal Mode")
         case .recovery:
-            return "Recovery Mode (05ac:1281)"
+            return .init("Режим восстановления (05ac:1281)", "Recovery Mode (05ac:1281)")
         case .dfu(_, let pwned, let tag):
             if pwned {
-                return "Pwned DFU (\(tag ?? "USBLiter8"))"
+                let name = "Pwned DFU (\(tag ?? "USBLiter8"))"
+                return .init("Режим \(name)", name)
             }
-            return "DFU Mode (05ac:1227)"
+            return .init("Режим DFU (05ac:1227)", "DFU Mode (05ac:1227)")
         case .restoreOS:
-            return "Restore / SSHRD USB (05ac:12a8)"
+            return .init("Восстановление / SSHRD USB (05ac:12a8)", "Restore / SSHRD USB (05ac:12a8)")
         }
     }
 
-    var badgeText: String {
+    var badgeText: LocalizedText {
         switch self {
-        case .disconnected: return "USB не подключён"
-        case .normal: return "Normal iOS"
-        case .recovery: return "Recovery"
-        case .dfu(_, true, _): return "Pwned DFU"
-        case .dfu(_, false, _): return "DFU"
-        case .restoreOS: return "SSHRD / Restore"
+        case .disconnected: .init("USB не подключён", "USB disconnected")
+        case .normal: .init("Обычный режим iOS", "Normal iOS")
+        case .recovery: .init("Восстановление", "Recovery")
+        case .dfu(_, true, _): .init(verbatim: "Pwned DFU")
+        case .dfu(_, false, _): .init(verbatim: "DFU")
+        case .restoreOS: .init("SSHRD / Восстановление", "SSHRD / Restore")
         }
     }
 
@@ -118,11 +119,17 @@ struct WorkspaceStatus: Equatable {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case dashboard = "Запуск"
-    case wizard = "Установка"
-    case utilities = "Утилиты"
+    case dashboard, wizard, utilities
 
     var id: String { rawValue }
+
+    var title: LocalizedText {
+        switch self {
+        case .dashboard: .init("Запуск", "Launch")
+        case .wizard: .init("Установка", "Install")
+        case .utilities: .init("Утилиты", "Utilities")
+        }
+    }
 }
 
 enum LogLevel {
@@ -133,14 +140,14 @@ enum LogLevel {
     case info
     case plain
 
-    var badge: String {
+    var badge: LocalizedText {
         switch self {
-        case .command: "CMD"
-        case .success: "OK"
-        case .warning: "WARN"
-        case .error: "ERR"
-        case .info: "INFO"
-        case .plain: "LOG"
+        case .command: .init("КОМ", "CMD")
+        case .success: .init("ОК", "OK")
+        case .warning: .init("ВНИМ", "WARN")
+        case .error: .init("ОШИБ", "ERR")
+        case .info: .init("ИНФО", "INFO")
+        case .plain: .init("ЛОГ", "LOG")
         }
     }
 
@@ -159,12 +166,12 @@ enum LogLevel {
 struct LogLine: Identifiable {
     let id = UUID()
     let timestamp: String
-    let text: String
+    let text: LocalizedText
     let level: LogLevel
 }
 
 struct XRa1nCommandSpec {
-    let title: String
+    let title: LocalizedText
     let executable: String
     let arguments: [String]
     let workingDirectory: URL

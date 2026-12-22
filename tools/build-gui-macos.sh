@@ -27,6 +27,7 @@ echo "[*] compiling XRa1n.app (arm64-apple-macosx14.0)..."
     -framework AppKit \
     -framework Foundation \
     -framework UniformTypeIdentifiers \
+    "$SRC_DIR/Localization.swift" \
     "$SRC_DIR/CodexTheme.swift" \
     "$SRC_DIR/Models.swift" \
     "$SRC_DIR/ProcessRunner.swift" \
