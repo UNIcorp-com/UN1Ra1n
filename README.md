@@ -8,7 +8,7 @@ Tethered jailbreak for **iPhone XR (iPhone11,8 / n841ap)** on **iOS 18.7.12
 (22H390)**. The phone must be booted through the host after a reboot.
 
 <p align="center">
-  <img src="images/un1ra1n-dashboard.png" alt="UN1Ra1n native macOS SwiftUI app" width="760">
+  <img src="images/un1ra1n-dashboard-en.png" alt="UN1Ra1n native macOS SwiftUI app" width="760">
 </p>
 
 ## Status
@@ -82,11 +82,11 @@ open XRa1n.app
 ```
 
 <p align="center">
-  <img src="images/un1ra1n-wizard.png" alt="Step-by-step install wizard" width="49%">
-  <img src="images/un1ra1n-utilities.png" alt="Direct IPA installer and device tools" width="49%">
+  <img src="images/un1ra1n-wizard-en.png" alt="Step-by-step install wizard" width="49%">
+  <img src="images/un1ra1n-utilities-en.png" alt="Direct IPA installer and device tools" width="49%">
 </p>
 <p align="center">
-  <img src="images/un1ra1n-dfu.png" alt="Interactive DFU countdown assistant" width="520">
+  <img src="images/un1ra1n-dfu-en.png" alt="Interactive DFU countdown assistant" width="520">
 </p>
 
 Additional macOS helpers included in this fork:
